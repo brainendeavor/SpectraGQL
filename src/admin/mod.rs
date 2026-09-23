@@ -2,12 +2,14 @@ pub mod api;
 pub mod eventsink;
 pub mod registry;
 pub mod router;
+pub mod scheduler;
 pub mod schema_inspector;
 pub mod traffic;
 
 pub use eventsink::{ConsumerMetrics, EventSinkInspector, EventSinkResponse, StreamMetrics};
 pub use registry::{WorkerLogEntry, WorkerLogsResponse, WorkerRegistry, WorkerSummary, WorkerTelemetryReport};
 pub use router::{AdminRoute, AdminRouter};
+pub use scheduler::SchedulerClient;
 pub use traffic::{TrafficRecord, TrafficRecorder, TrafficResponse, TrafficStats, format_timestamp, now_epoch_ms};
 
 use std::collections::HashMap;
@@ -31,7 +33,35 @@ use crate::idempotency::IdempotencyEngine;
 use crate::interceptors::request::constant_time_eq;
 use crate::subscriptions::SubscriptionHub;
 
-pub const ADMIN_HTML: &str = include_str!("assets/admin.html");
+pub const ADMIN_HTML: &str = concat!(
+    "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n",
+    "  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n",
+    "  <title>SpectraGQL Admin Console</title>\n",
+    "  <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\">\n",
+    "  <link rel=\"alternate icon\" href=\"/favicon.ico\">\n",
+    "  <style>\n",
+    include_str!("assets/admin.css"),
+    "\n  </style>\n</head>\n<body>\n",
+    include_str!("assets/admin.html"),
+    "\n  <script>\n",
+    include_str!("assets/js/core.js"),
+    "\n",
+    include_str!("assets/js/matrix.js"),
+    "\n",
+    include_str!("assets/js/tokens.js"),
+    "\n",
+    include_str!("assets/js/scheduler.js"),
+    "\n",
+    include_str!("assets/js/traffic.js"),
+    "\n",
+    include_str!("assets/js/config.js"),
+    "\n",
+    "\n    // Initial load and periodic polling\n",
+    "    updateAuthUIState();\n",
+    "    refreshAll();\n",
+    "    let pollingIntervalId = setInterval(refreshAll, 2000);\n",
+    "  </script>\n</body>\n</html>\n"
+);
 pub const FAVICON_SVG: &str = include_str!("assets/favicon.svg");
 
 /// Checks if a client IP address matches any pattern in the allowlist.
@@ -143,6 +173,8 @@ pub struct AdminEngine {
     pub router: AdminRouter,
     pub dynamic_state: Option<Arc<arc_swap::ArcSwap<crate::gateway::DynamicGatewayState>>>,
     pub config_store: Option<Arc<dyn crate::core::ConfigStore>>,
+    pub service_tokens: Option<Arc<crate::core::service_tokens::ServiceTokenRegistry>>,
+    pub scheduler: Option<Arc<scheduler::SchedulerClient>>,
 }
 
 impl AdminEngine {
@@ -192,6 +224,8 @@ impl AdminEngine {
             router,
             dynamic_state: None,
             config_store: None,
+            service_tokens: None,
+            scheduler: None,
         }
     }
 
@@ -208,6 +242,22 @@ impl AdminEngine {
         config_store: Arc<dyn crate::core::ConfigStore>,
     ) -> Self {
         self.config_store = Some(config_store);
+        self
+    }
+
+    pub fn with_service_tokens(
+        mut self,
+        service_tokens: Arc<crate::core::service_tokens::ServiceTokenRegistry>,
+    ) -> Self {
+        self.service_tokens = Some(service_tokens);
+        self
+    }
+
+    pub fn with_scheduler(
+        mut self,
+        scheduler: Option<Arc<scheduler::SchedulerClient>>,
+    ) -> Self {
+        self.scheduler = scheduler;
         self
     }
 
@@ -257,6 +307,27 @@ impl AdminEngine {
                 AdminRoute::DnsStatus => self.handle_dns_status(session).await,
                 AdminRoute::DnsRescan => self.handle_dns_rescan(session).await,
                 AdminRoute::AuthVerify => self.handle_auth_verify(session).await,
+                AdminRoute::TokensList => self.handle_tokens_list(session).await,
+                AdminRoute::TokenCreate => self.handle_token_create(session).await,
+                AdminRoute::TokenRevoke => {
+                    let token_id = params.get("id").map(|s| s.as_str()).unwrap_or("");
+                    self.handle_token_revoke(session, token_id).await
+                }
+                AdminRoute::TokenDelete => {
+                    let token_id = params.get("id").map(|s| s.as_str()).unwrap_or("");
+                    self.handle_token_delete(session, token_id).await
+                }
+                AdminRoute::SchedulerStatus => self.handle_scheduler_status(session).await,
+                AdminRoute::SchedulesList => self.handle_schedules_list(session).await,
+                AdminRoute::ScheduleCreate => self.handle_schedule_create(session).await,
+                AdminRoute::ScheduleRun => {
+                    let job_name = params.get("name").map(|s| s.as_str()).unwrap_or("");
+                    self.handle_schedule_run(session, job_name).await
+                }
+                AdminRoute::ScheduleDelete => {
+                    let job_name = params.get("name").map(|s| s.as_str()).unwrap_or("");
+                    self.handle_schedule_delete(session, job_name).await
+                }
             }
         } else {
             self.handle_not_found(session, &path).await
@@ -1097,6 +1168,344 @@ impl AdminEngine {
         }
     }
 
+    async fn handle_tokens_list(&self, session: &mut Session) -> pingora::Result<bool> {
+        let tokens = if let Some(registry) = &self.service_tokens {
+            registry.list_tokens()
+        } else {
+            vec![]
+        };
+        self.respond_json(session, 200, &tokens).await
+    }
+
+    async fn handle_token_create(&self, session: &mut Session) -> pingora::Result<bool> {
+        if !self.is_write_authorized(session) {
+            let body = serde_json::json!({
+                "error": "Unauthorized",
+                "message": "Missing or invalid admin authorization token (set SPECTRA_ADMIN_TOKEN or provide valid Authorization: Bearer <token>)"
+            });
+            return self.respond_json(session, 401, &body).await;
+        }
+
+        let mut body_bytes = Vec::new();
+        while let Some(chunk) = session.read_request_body().await? {
+            body_bytes.extend_from_slice(&chunk);
+            if body_bytes.len() > 1024 * 1024 {
+                break;
+            }
+        }
+
+        let req = match serde_json::from_slice::<crate::admin::api::AdminCreateServiceTokenRequest>(&body_bytes) {
+            Ok(r) => r,
+            Err(e) => {
+                let body = serde_json::json!({
+                    "error": "Bad Request",
+                    "message": format!("Invalid JSON request: {}", e)
+                });
+                return self.respond_json(session, 400, &body).await;
+            }
+        };
+
+        if req.name.trim().is_empty() {
+            let body = serde_json::json!({
+                "error": "Bad Request",
+                "message": "Field 'name' is required"
+            });
+            return self.respond_json(session, 400, &body).await;
+        }
+
+        let registry = match &self.service_tokens {
+            Some(r) => r,
+            None => {
+                let body = serde_json::json!({
+                    "error": "Internal Error",
+                    "message": "Service token registry is not initialized"
+                });
+                return self.respond_json(session, 500, &body).await;
+            }
+        };
+
+        let (cfg, secret) = registry.create_token(&req.name, req.app_id, req.allowed_operations);
+        let resp = crate::admin::api::AdminCreateServiceTokenResponse {
+            token: cfg.to_summary(),
+            secret,
+        };
+        self.respond_json(session, 201, &resp).await
+    }
+
+    async fn handle_token_revoke(&self, session: &mut Session, token_id: &str) -> pingora::Result<bool> {
+        if !self.is_write_authorized(session) {
+            let body = serde_json::json!({
+                "error": "Unauthorized",
+                "message": "Missing or invalid admin authorization token (set SPECTRA_ADMIN_TOKEN or provide valid Authorization: Bearer <token>)"
+            });
+            return self.respond_json(session, 401, &body).await;
+        }
+
+        let registry = match &self.service_tokens {
+            Some(r) => r,
+            None => {
+                let body = serde_json::json!({
+                    "error": "Internal Error",
+                    "message": "Service token registry is not initialized"
+                });
+                return self.respond_json(session, 500, &body).await;
+            }
+        };
+
+        if registry.revoke_token(token_id) {
+            let resp = crate::admin::api::AdminRevokeTokenResponse {
+                success: true,
+                id: token_id.to_string(),
+                revoked: true,
+            };
+            self.respond_json(session, 200, &resp).await
+        } else {
+            let body = serde_json::json!({
+                "error": "Not Found",
+                "message": format!("Token with ID '{}' not found", token_id)
+            });
+            self.respond_json(session, 404, &body).await
+        }
+    }
+
+    async fn handle_token_delete(&self, session: &mut Session, token_id: &str) -> pingora::Result<bool> {
+        if !self.is_write_authorized(session) {
+            let body = serde_json::json!({
+                "error": "Unauthorized",
+                "message": "Missing or invalid admin authorization token (set SPECTRA_ADMIN_TOKEN or provide valid Authorization: Bearer <token>)"
+            });
+            return self.respond_json(session, 401, &body).await;
+        }
+
+        let registry = match &self.service_tokens {
+            Some(r) => r,
+            None => {
+                let body = serde_json::json!({
+                    "error": "Internal Error",
+                    "message": "Service token registry is not initialized"
+                });
+                return self.respond_json(session, 500, &body).await;
+            }
+        };
+
+        if registry.delete_token(token_id) {
+            let body = serde_json::json!({
+                "success": true,
+                "deleted": true,
+                "id": token_id
+            });
+            self.respond_json(session, 200, &body).await
+        } else {
+            let body = serde_json::json!({
+                "error": "Not Found",
+                "message": format!("Token with ID '{}' not found", token_id)
+            });
+            self.respond_json(session, 404, &body).await
+        }
+    }
+
+    async fn handle_scheduler_status(&self, session: &mut Session) -> pingora::Result<bool> {
+        let host_header = session
+            .req_header()
+            .headers
+            .get("host")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("localhost:8000");
+        let default_target = format!("http://{}/graphql", host_header);
+
+        if let Some(client) = &self.scheduler {
+            let available = client.is_available().await;
+            let jobs = if available {
+                client.list_jobs().await.unwrap_or_default()
+            } else {
+                vec![]
+            };
+            let resp = crate::admin::api::AdminSchedulerStatusResponse {
+                enabled: client.config.enabled,
+                url: client.config.url.clone(),
+                available,
+                target_gateway_url: client.resolve_target_gateway_url(&format!("http://{}", host_header)),
+                total_jobs: jobs.len(),
+            };
+            self.respond_json(session, 200, &resp).await
+        } else {
+            let resp = crate::admin::api::AdminSchedulerStatusResponse {
+                enabled: false,
+                url: String::new(),
+                available: false,
+                target_gateway_url: default_target,
+                total_jobs: 0,
+            };
+            self.respond_json(session, 200, &resp).await
+        }
+    }
+
+    async fn handle_schedules_list(&self, session: &mut Session) -> pingora::Result<bool> {
+        if let Some(client) = &self.scheduler {
+            match client.list_jobs().await {
+                Ok(jobs) => self.respond_json(session, 200, &jobs).await,
+                Err(e) => {
+                    let body = serde_json::json!({
+                        "error": "Scheduler Unavailable",
+                        "message": format!("Failed to reach scheduler at {}: {}", client.config.url, e)
+                    });
+                    self.respond_json(session, 502, &body).await
+                }
+            }
+        } else {
+            let body = serde_json::json!({
+                "error": "Scheduler Disabled",
+                "message": "Dkron scheduler integration is not enabled in spectra.toml (set [scheduler] enabled = true or SPECTRA_SCHEDULER_ENABLED=true)"
+            });
+            self.respond_json(session, 400, &body).await
+        }
+    }
+
+    async fn handle_schedule_create(&self, session: &mut Session) -> pingora::Result<bool> {
+        if !self.is_write_authorized(session) {
+            let body = serde_json::json!({
+                "error": "Unauthorized",
+                "message": "Missing or invalid admin authorization token (set SPECTRA_ADMIN_TOKEN or provide valid Authorization: Bearer <token>)"
+            });
+            return self.respond_json(session, 401, &body).await;
+        }
+
+        let client = match &self.scheduler {
+            Some(c) => c,
+            None => {
+                let body = serde_json::json!({
+                    "error": "Scheduler Disabled",
+                    "message": "Dkron scheduler integration is not enabled in spectra.toml"
+                });
+                return self.respond_json(session, 400, &body).await;
+            }
+        };
+
+        let mut body_bytes = Vec::new();
+        while let Some(chunk) = session.read_request_body().await? {
+            body_bytes.extend_from_slice(&chunk);
+            if body_bytes.len() > 1024 * 1024 {
+                break;
+            }
+        }
+
+        let req: crate::admin::api::AdminScheduleCreateRequest = match serde_json::from_slice(&body_bytes) {
+            Ok(r) => r,
+            Err(e) => {
+                let body = serde_json::json!({
+                    "error": "Bad Request",
+                    "message": format!("Invalid JSON request: {}", e)
+                });
+                return self.respond_json(session, 400, &body).await;
+            }
+        };
+
+        if req.name.trim().is_empty() || req.schedule.trim().is_empty() {
+            let body = serde_json::json!({
+                "error": "Bad Request",
+                "message": "Fields 'name' and 'schedule' are required"
+            });
+            return self.respond_json(session, 400, &body).await;
+        }
+
+        let host_header = session
+            .req_header()
+            .headers
+            .get("host")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("localhost:8000");
+        let default_gw = format!("http://{}", host_header);
+
+        match client.create_or_update_job(&req, &default_gw).await {
+            Ok(summary) => self.respond_json(session, 201, &summary).await,
+            Err(e) => {
+                let body = serde_json::json!({
+                    "error": "Scheduler Error",
+                    "message": format!("Failed to create schedule: {}", e)
+                });
+                self.respond_json(session, 502, &body).await
+            }
+        }
+    }
+
+    async fn handle_schedule_run(&self, session: &mut Session, job_name: &str) -> pingora::Result<bool> {
+        if !self.is_write_authorized(session) {
+            let body = serde_json::json!({
+                "error": "Unauthorized",
+                "message": "Missing or invalid admin authorization token (set SPECTRA_ADMIN_TOKEN or provide valid Authorization: Bearer <token>)"
+            });
+            return self.respond_json(session, 401, &body).await;
+        }
+
+        let client = match &self.scheduler {
+            Some(c) => c,
+            None => {
+                let body = serde_json::json!({
+                    "error": "Scheduler Disabled",
+                    "message": "Dkron scheduler integration is not enabled"
+                });
+                return self.respond_json(session, 400, &body).await;
+            }
+        };
+
+        match client.run_job(job_name).await {
+            Ok(resp) => self.respond_json(session, 200, &resp).await,
+            Err(e) => {
+                let body = serde_json::json!({
+                    "error": "Scheduler Error",
+                    "message": format!("Failed to trigger job '{}': {}", job_name, e)
+                });
+                self.respond_json(session, 502, &body).await
+            }
+        }
+    }
+
+    async fn handle_schedule_delete(&self, session: &mut Session, job_name: &str) -> pingora::Result<bool> {
+        if !self.is_write_authorized(session) {
+            let body = serde_json::json!({
+                "error": "Unauthorized",
+                "message": "Missing or invalid admin authorization token (set SPECTRA_ADMIN_TOKEN or provide valid Authorization: Bearer <token>)"
+            });
+            return self.respond_json(session, 401, &body).await;
+        }
+
+        let client = match &self.scheduler {
+            Some(c) => c,
+            None => {
+                let body = serde_json::json!({
+                    "error": "Scheduler Disabled",
+                    "message": "Dkron scheduler integration is not enabled"
+                });
+                return self.respond_json(session, 400, &body).await;
+            }
+        };
+
+        match client.delete_job(job_name).await {
+            Ok(true) => {
+                let body = serde_json::json!({
+                    "success": true,
+                    "deleted": true,
+                    "name": job_name
+                });
+                self.respond_json(session, 200, &body).await
+            }
+            Ok(false) => {
+                let body = serde_json::json!({
+                    "error": "Not Found",
+                    "message": format!("Job '{}' not found in scheduler", job_name)
+                });
+                self.respond_json(session, 404, &body).await
+            }
+            Err(e) => {
+                let body = serde_json::json!({
+                    "error": "Scheduler Error",
+                    "message": format!("Failed to delete job '{}': {}", job_name, e)
+                });
+                self.respond_json(session, 502, &body).await
+            }
+        }
+    }
+
     async fn handle_not_found(&self, session: &mut Session, path: &str) -> pingora::Result<bool> {
         let body = serde_json::json!({
             "error": "Not Found",
@@ -1120,7 +1529,12 @@ impl AdminEngine {
                 "/admin/api/v1/config/validate",
                 "/admin/api/v1/config/reload",
                 "/admin/api/v1/dns",
-                "/admin/api/v1/dns/rescan"
+                "/admin/api/v1/dns/rescan",
+                "/admin/api/v1/tokens",
+                "/admin/api/v1/tokens/:id/revoke",
+                "/admin/api/v1/scheduler",
+                "/admin/api/v1/schedules",
+                "/admin/api/v1/schedules/:name/run"
             ]
         });
         self.respond_json(session, 404, &body).await
@@ -1244,6 +1658,22 @@ mod tests {
         assert!(ADMIN_HTML.contains("admin-settings-modal"));
         assert!(ADMIN_HTML.contains("Admin UI Settings &amp; Authentication"));
         assert!(ADMIN_HTML.contains("toast-notification"));
+        assert!(ADMIN_HTML.contains("/admin/api/v1/tokens"));
+        assert!(ADMIN_HTML.contains("tokens-modal"));
+        assert!(ADMIN_HTML.contains("Service Tokens &amp; Instant Revocation"));
+        assert!(ADMIN_HTML.contains("/admin/api/v1/schedules"));
+        assert!(ADMIN_HTML.contains("/admin/api/v1/scheduler"));
+        assert!(ADMIN_HTML.contains("schedules-modal"));
+        assert!(ADMIN_HTML.contains("mutation-schedule-modal"));
+        assert!(ADMIN_HTML.contains("Scheduled Mutation Builder"));
+        assert!(ADMIN_HTML.contains("create-token-app"));
+        assert!(ADMIN_HTML.contains("matrix-table"));
+        assert!(ADMIN_HTML.contains("wizard-steps"));
+        assert!(ADMIN_HTML.contains("builder-pane-step-1"));
+        assert!(ADMIN_HTML.contains("builder-pane-step-2"));
+        assert!(ADMIN_HTML.contains("builder-pane-step-3"));
+        assert!(ADMIN_HTML.contains("builder-cmd-preview-card"));
+        assert!(!ADMIN_HTML.contains('⚡'), "Admin UI must not contain lightning bolt emoji");
     }
 
     #[test]
@@ -1342,5 +1772,40 @@ mod tests {
         assert!(rescan_json.contains("\"status\":\"success\""));
         assert!(rescan_json.contains("\"changed_count\":1"));
         assert!(rescan_json.contains("\"changed\":true"));
+    }
+
+    #[test]
+    fn test_admin_service_token_responses_serialization() {
+        let summary = crate::admin::api::AdminServiceTokenSummary {
+            id: "tok_018f".to_string(),
+            name: "billing-cron".to_string(),
+            masked_secret: "st_018f...****".to_string(),
+            app_id: Some("coeval".to_string()),
+            allowed_operations: vec!["generateInvoice".to_string()],
+            revoked: false,
+            created_at: "2026-09-23T00:00:00Z".to_string(),
+        };
+        let summary_json = serde_json::to_string(&summary).unwrap();
+        assert!(summary_json.contains("\"name\":\"billing-cron\""));
+        assert!(summary_json.contains("\"app_id\":\"coeval\""));
+        assert!(summary_json.contains("\"generateInvoice\""));
+        assert!(summary_json.contains("\"revoked\":false"));
+
+        let create_resp = crate::admin::api::AdminCreateServiceTokenResponse {
+            token: summary.clone(),
+            secret: "st_018f_secret123".to_string(),
+        };
+        let create_json = serde_json::to_string(&create_resp).unwrap();
+        assert!(create_json.contains("\"secret\":\"st_018f_secret123\""));
+        assert!(create_json.contains("\"name\":\"billing-cron\""));
+
+        let revoke_resp = crate::admin::api::AdminRevokeTokenResponse {
+            success: true,
+            id: "tok_018f".to_string(),
+            revoked: true,
+        };
+        let revoke_json = serde_json::to_string(&revoke_resp).unwrap();
+        assert!(revoke_json.contains("\"success\":true"));
+        assert!(revoke_json.contains("\"revoked\":true"));
     }
 }

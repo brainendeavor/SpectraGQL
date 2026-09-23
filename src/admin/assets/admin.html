@@ -1,119 +1,3 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SpectraGQL Admin Console</title>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="alternate icon" href="/favicon.ico">
-  <style>
-    :root {
-      --bg: #0d1117;
-      --card-bg: #161b22;
-      --border: #30363d;
-      --text: #c9d1d9;
-      --text-bright: #f0f6fc;
-      --text-muted: #8b949e;
-      --primary: #58a6ff;
-      --success: #3fb950;
-      --warning: #d29922;
-      --accent-purple: #bc8cff;
-      --accent-cyan: #39c5cf;
-      --danger: #f85149;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-    body { background: var(--bg); color: var(--text); padding: 24px; min-height: 100vh; }
-    .container { max-width: 1300px; margin: 0 auto; }
-    
-    /* Header */
-    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 24px; flex-wrap: wrap; gap: 16px; }
-    .logo-group { display: flex; align-items: center; gap: 12px; white-space: nowrap; flex-shrink: 0; }
-    .logo-badge { background: linear-gradient(135deg, #1f6feb, #8957e5); color: white; padding: 6px 14px; border-radius: 6px; font-weight: bold; font-size: 14px; letter-spacing: 0.5px; }
-    h1 { font-size: 22px; color: var(--text-bright); white-space: nowrap; display: inline-flex; align-items: baseline; gap: 8px; }
-    .status-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 12px; font-size: 13px; font-weight: 600; white-space: nowrap; }
-    .status-live { background: rgba(63, 185, 80, 0.15); color: var(--success); border: 1px solid rgba(63, 185, 80, 0.4); }
-    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-
-    /* Grid */
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px; }
-    .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 18px; min-width: 0; }
-    .card-title { font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--text-muted); margin-bottom: 6px; font-weight: 600; white-space: nowrap; }
-    .card-value { font-size: 22px; font-weight: bold; color: var(--text-bright); white-space: nowrap; }
-    .card-meta { font-size: 12px; color: var(--text-muted); margin-top: 4px; white-space: nowrap; }
-
-    /* Section Cards */
-    .section-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 20px; margin-bottom: 24px; }
-    .section-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 10px; }
-    .section-title { font-size: 16px; font-weight: 600; color: var(--text-bright); white-space: nowrap; }
-
-    /* Progress Bar */
-    .progress-track { height: 16px; background: #21262d; border-radius: 8px; overflow: hidden; display: flex; margin-bottom: 12px; }
-    .progress-seg { height: 100%; transition: width 0.3s ease; }
-    .seg-strangled { background: var(--success); }
-    .seg-mode-b { background: var(--primary); }
-    .seg-monolith { background: #484f58; }
-    .progress-legend { display: flex; gap: 20px; font-size: 13px; flex-wrap: wrap; }
-    .legend-item { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-    .legend-box { width: 12px; height: 12px; border-radius: 3px; }
-
-    /* Alerts */
-    .drift-alert { background: rgba(210, 153, 34, 0.15); border: 1px solid var(--warning); border-radius: 6px; padding: 12px 16px; margin-bottom: 20px; color: #e3b341; font-size: 14px; }
-    .drift-alert ul { margin-left: 20px; margin-top: 6px; }
-
-    /* Tables */
-    .table-container { width: 100%; overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
-    th { padding: 10px 12px; background: #21262d; color: var(--text-muted); font-weight: 600; border-bottom: 1px solid var(--border); white-space: nowrap; }
-    td { padding: 10px 12px; border-bottom: 1px solid var(--border); }
-    tr:last-child td { border-bottom: none; }
-    
-    /* Interactive Rows */
-    .traffic-row { cursor: pointer; transition: background 0.15s ease; }
-    .traffic-row:hover { background: rgba(88, 166, 255, 0.06); }
-    .drawer-row td { background: #0e141e; padding: 14px; border-top: 1px dashed var(--border); }
-    
-    /* Pills & Badges */
-    .pill { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-    .pill-strangled, .pill-success { background: rgba(63, 185, 80, 0.2); color: var(--success); border: 1px solid rgba(63, 185, 80, 0.3); }
-    .pill-mode-b { background: rgba(88, 166, 255, 0.2); color: var(--primary); border: 1px solid rgba(88, 166, 255, 0.3); }
-    .pill-query { background: rgba(188, 140, 255, 0.2); color: var(--accent-purple); border: 1px solid rgba(188, 140, 255, 0.3); }
-    .pill-monolith { background: rgba(139, 148, 158, 0.2); color: var(--text-muted); }
-    .pill-upstream { background: rgba(188, 140, 255, 0.2); color: var(--accent-purple); }
-    .pill-warning { background: rgba(210, 153, 34, 0.2); color: var(--warning); border: 1px solid rgba(210, 153, 34, 0.3); }
-    .pill-danger { background: rgba(248, 81, 73, 0.2); color: var(--danger); border: 1px solid rgba(248, 81, 73, 0.3); }
-    .pill-replay { background: rgba(57, 197, 207, 0.2); color: var(--accent-cyan); border: 1px solid rgba(57, 197, 207, 0.3); }
-    .pill-app-coeval { background: rgba(236, 72, 153, 0.2); color: #f472b6; border: 1px solid rgba(236, 72, 153, 0.35); }
-    .pill-app-humanbase { background: rgba(99, 102, 241, 0.2); color: #818cf8; border: 1px solid rgba(99, 102, 241, 0.35); }
-    .pill-app-default { background: rgba(100, 116, 139, 0.2); color: #94a3b8; border: 1px solid rgba(100, 116, 139, 0.35); }
-    .app-select-dropdown { background: #21262d; border: 1px solid var(--border); color: var(--text-bright); padding: 5px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; outline: none; font-weight: 600; }
-    .app-select-dropdown:focus { border-color: var(--primary); }
-
-    /* Buttons & Controls */
-    .btn { background: #21262d; border: 1px solid var(--border); color: var(--text-bright); padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; transition: 0.2s; white-space: nowrap; }
-    .btn:hover { background: #30363d; border-color: #8b949e; }
-    .btn-primary { background: #1f6feb; border-color: #1f6feb; color: white; }
-    .btn-primary:hover { background: #388bfd; }
-    .btn-active { background: rgba(88, 166, 255, 0.2); border-color: var(--primary); color: var(--primary); font-weight: 600; }
-    .btn-sm { padding: 4px 9px; font-size: 11.5px; }
-
-    /* Filter Input & Kbd */
-    input.filter-input { background: #0d1117; border: 1px solid var(--border); border-radius: 6px; color: var(--text-bright); padding: 6px 12px; font-size: 13px; outline: none; box-sizing: border-box; transition: border-color 0.2s, box-shadow 0.2s; }
-    input.filter-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(88, 166, 255, 0.2); }
-    kbd { display: inline-block; background: #161b22; border: 1px solid #30363d; border-bottom: 2px solid #21262d; border-radius: 4px; padding: 2px 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #c9d1d9; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2); line-height: 1.2; }
-    .pill-policy-override { background: rgba(210, 153, 34, 0.25); color: #e3b341; border: 1px solid rgba(210, 153, 34, 0.4); }
-    .pill-policy-inherited { background: rgba(139, 148, 158, 0.15); color: var(--text-muted); border: 1px solid rgba(139, 148, 158, 0.3); }
-    
-    .code-box { background: #050911; border: 1px solid var(--border); border-radius: 6px; padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; color: #7ee787; max-height: 140px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; }
-    .meta-key { color: var(--text-muted); font-size: 12px; }
-    .meta-val { color: var(--text-bright); font-family: ui-monospace, monospace; font-size: 12px; }
-
-    /* Help & Shortcuts Modal Styles */
-    .modal-tab-btn { background: transparent; border: none; border-bottom: 2px solid transparent; color: var(--text-muted); font-size: 13px; font-weight: 600; padding: 8px 16px; cursor: pointer; transition: 0.2s; }
-    .modal-tab-btn:hover { color: var(--text-bright); }
-    .modal-tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
-  </style>
-</head>
-<body>
   <div class="container">
     <header>
       <div class="logo-group">
@@ -131,6 +15,12 @@
         <button class="btn" onclick="openConfigModal()" style="font-size: 12px; padding: 4px 10px; display: flex; align-items: center; gap: 6px;" title="Gateway Configuration (c)">
           ⚙️ Config <kbd>c</kbd>
         </button>
+        <button class="btn" onclick="openTokensModal()" id="btn-tokens-header" style="font-size: 12px; padding: 4px 10px; display: flex; align-items: center; gap: 6px;" title="Service Tokens &amp; Instant Revocation (k)">
+          <span>🔑</span> <span id="header-tokens-label">Service Tokens</span> <span id="header-tokens-badge" class="pill" style="display: none; font-size: 10px; padding: 1px 6px; background: rgba(56, 189, 248, 0.15); color: #38bdf8;">0</span> <kbd>k</kbd>
+        </button>
+        <button class="btn" onclick="openSchedulesModal()" id="btn-schedules-header" style="font-size: 12px; padding: 4px 10px; display: flex; align-items: center; gap: 6px;" title="Scheduled Jobs &amp; Dkron (j)">
+          <span>⏱️</span> <span id="header-schedules-label">Schedules</span> <span id="header-schedules-badge" class="pill" style="display: none; font-size: 10px; padding: 1px 6px; background: rgba(168, 85, 247, 0.15); color: #c084fc;">0</span> <kbd>j</kbd>
+        </button>
         <button class="btn" onclick="openAdminSettingsModal()" id="btn-admin-auth-header" style="font-size: 12px; padding: 4px 10px; display: flex; align-items: center; gap: 6px;" title="Admin UI Settings &amp; Auth (a)">
           <span>🛡️</span> <span id="header-auth-label">Admin Auth</span> <span id="header-auth-dot" style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); transition: background 0.3s;"></span> <kbd>a</kbd>
         </button>
@@ -144,7 +34,7 @@
           </select>
         </div>
         <span id="uptime-display" style="font-size: 13px; color: var(--text-muted); white-space: nowrap;">Uptime: --</span>
-        <div class="status-badge status-live">
+        <div id="gateway-status-badge" class="status-badge status-live" title="Appliance Gateway Connection Status">
           <span class="status-dot"></span>
           <span id="gateway-status">ONLINE</span>
         </div>
@@ -322,13 +212,13 @@
       <div class="progress-track">
         <div id="seg-async" class="progress-seg seg-mode-b" style="width: 0%"></div>
         <div id="seg-targeted" class="progress-seg seg-strangled" style="width: 0%"></div>
-        <div id="seg-default" class="progress-seg seg-monolith" style="width: 100%"></div>
+        <div id="seg-default" class="progress-seg seg-service" style="width: 100%"></div>
       </div>
 
       <div class="progress-legend">
-        <div class="legend-item"><div class="legend-box seg-mode-b"></div> ⚡ Async Receipts (<span id="count-async">0</span>)</div>
+        <div class="legend-item"><div class="legend-box seg-mode-b"></div> 🚀 Async Receipts (<span id="count-async">0</span>)</div>
         <div class="legend-item"><div class="legend-box seg-strangled"></div> 🔀 Targeted Services (<span id="count-targeted">0</span>)</div>
-        <div class="legend-item"><div class="legend-box seg-monolith"></div> 🌐 Default Upstream (<span id="count-default">0</span>)</div>
+        <div class="legend-item"><div class="legend-box seg-service"></div> 🌐 Service Fallback (<span id="count-default">0</span>)</div>
       </div>
 
       <div id="drift-container" style="display: none; margin-top: 16px;" class="drift-alert">
@@ -364,9 +254,9 @@
         </div>
         <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
           <button id="btn-matrix-all" class="btn btn-sm btn-active" onclick="setMatrixFilter('all')">All</button>
-          <button id="btn-matrix-async" class="btn btn-sm" onclick="setMatrixFilter('async')">⚡ Async (Mode B)</button>
-          <button id="btn-matrix-sync" class="btn btn-sm" onclick="setMatrixFilter('sync')">🔀 Targeted (Mode A)</button>
-          <button id="btn-matrix-fallback" class="btn btn-sm" onclick="setMatrixFilter('fallback')">🌐 Monolith</button>
+          <button id="btn-matrix-async" class="btn btn-sm" onclick="setMatrixFilter('async')">🚀 Async (Mode B)</button>
+          <button id="btn-matrix-sync" class="btn btn-sm" onclick="setMatrixFilter('sync')">🔀 Sync (Mode A)</button>
+          <button id="btn-matrix-fallback" class="btn btn-sm" onclick="setMatrixFilter('fallback')">🏢 Service Fallback</button>
           <button id="btn-matrix-override" class="btn btn-sm" onclick="setMatrixFilter('override')">🔧 Policy Override</button>
           <button id="btn-matrix-chassis" class="btn btn-sm" onclick="setMatrixFilter('chassis')">🛠️ Chassis</button>
           <button id="btn-matrix-drift" class="btn btn-sm" onclick="setMatrixFilter('drift')">⚠️ Drifted</button>
@@ -375,1634 +265,25 @@
 
       <!-- Unified Matrix Table -->
       <div class="table-container">
-        <table>
+        <table class="matrix-table">
           <thead>
             <tr>
               <th>GraphQL Operation</th>
-              <th>Gateway Route ID</th>
-              <th>Strategy / Mode</th>
+              <th>Execution Mode</th>
               <th>Target Upstream / Socket</th>
               <th>Dispatch Policy</th>
               <th>Status / Health</th>
-              <th>Interceptors & Guards</th>
+              <th>Interceptors &amp; Guards</th>
+              <th style="text-align: right;">Action</th>
             </tr>
           </thead>
           <tbody id="table-matrix-operations">
-            <tr><td colspan="7" style="text-align: center; color: var(--text-muted);">Loading unified route & schema matrix...</td></tr>
+            <tr><td colspan="7" style="text-align: center; color: var(--text-muted);">Loading unified route &amp; schema matrix...</td></tr>
           </tbody>
         </table>
       </div>
     </div>
   </div>
-
-  <script>
-    let rawTrafficRecords = [];
-    let currentFilter = 'all';
-    let selectedAppFilter = 'all';
-    let knownApps = [];
-    let expandedRowId = null;
-    let autoRefreshActive = true;
-    let refreshTimer = null;
-
-    // Route Matrix State
-    let cachedRoutes = null;
-    let cachedSchema = null;
-    let cachedStatus = null;
-    let matrixSearchQuery = '';
-    let matrixFilter = 'all';
-
-    function getAppBadge(appId) {
-      if (!appId || appId === 'default') {
-        return '<span class="pill pill-app-default">default</span>';
-      }
-      const lower = appId.toLowerCase();
-      let pillClass = 'pill-app-default';
-      if (lower.includes('coeval')) pillClass = 'pill-app-coeval';
-      else if (lower.includes('humanbase')) pillClass = 'pill-app-humanbase';
-      return `<span class="pill ${pillClass}">🏢 ${escapeHtml(appId)}</span>`;
-    }
-
-    function onAppFilterChange(val) {
-      selectedAppFilter = val;
-      loadTraffic();
-      loadEventSink();
-    }
-
-    // =========================================================================
-    // Unified Admin Authentication & Settings Management
-    // =========================================================================
-    function getAdminToken() {
-      return localStorage.getItem('spectra_admin_token') || sessionStorage.getItem('spectra_admin_token') || '';
-    }
-
-    function isTokenInLocalStorage() {
-      return localStorage.getItem('spectra_admin_token') !== null;
-    }
-
-    function setAdminToken(token, useLocal = true) {
-      const clean = (token || '').trim();
-      if (useLocal) {
-        if (clean) localStorage.setItem('spectra_admin_token', clean);
-        else localStorage.removeItem('spectra_admin_token');
-        sessionStorage.removeItem('spectra_admin_token');
-      } else {
-        if (clean) sessionStorage.setItem('spectra_admin_token', clean);
-        else sessionStorage.removeItem('spectra_admin_token');
-        localStorage.removeItem('spectra_admin_token');
-      }
-      updateAuthUIState();
-    }
-
-    function clearAdminToken() {
-      localStorage.removeItem('spectra_admin_token');
-      sessionStorage.removeItem('spectra_admin_token');
-      updateAuthUIState();
-    }
-
-    function getAuthHeaders(customHeaders = {}) {
-      const headers = Object.assign({}, customHeaders);
-      const token = getAdminToken();
-      if (token) {
-        headers['Authorization'] = 'Bearer ' + token;
-        headers['x-spectra-admin-token'] = token;
-      }
-      return headers;
-    }
-
-    async function adminFetch(url, options = {}) {
-      const opts = Object.assign({}, options);
-      opts.headers = getAuthHeaders(opts.headers);
-      const resp = await fetch(url, opts);
-      if (resp.status === 401) {
-        showToast('⚠️ Unauthorized: Valid SPECTRA_ADMIN_TOKEN required', 'error');
-        updateAuthUIState(false);
-        openAdminSettingsModal(true);
-      }
-      return resp;
-    }
-
-    async function fetchJSON(url, options = {}) {
-      try {
-        const opts = Object.assign({}, options);
-        opts.headers = getAuthHeaders(opts.headers);
-        const res = await fetch(url, opts);
-        if (!res.ok) return null;
-        return await res.json();
-      } catch (e) {
-        console.error('Fetch error for', url, e);
-        return null;
-      }
-    }
-
-    function updateAuthUIState(verified = null) {
-      const token = getAdminToken();
-      const dot = document.getElementById('header-auth-dot');
-      const label = document.getElementById('header-auth-label');
-      const authRequired = cachedStatus && cachedStatus.auth_required;
-
-      if (token) {
-        if (dot) {
-          dot.style.background = '#3fb950';
-          dot.style.boxShadow = '0 0 6px rgba(63, 185, 80, 0.6)';
-        }
-        if (label) label.innerText = 'Admin Auth';
-      } else if (authRequired) {
-        if (dot) {
-          dot.style.background = '#e3b341';
-          dot.style.boxShadow = '0 0 6px rgba(227, 179, 65, 0.6)';
-        }
-        if (label) label.innerText = 'Auth Required';
-      } else {
-        if (dot) {
-          dot.style.background = 'var(--text-muted)';
-          dot.style.boxShadow = 'none';
-        }
-        if (label) label.innerText = 'Admin Auth';
-      }
-
-      const modalInput = document.getElementById('admin-token-input');
-      if (modalInput && document.activeElement !== modalInput) {
-        modalInput.value = token;
-      }
-
-      const radioLocal = document.getElementById('storage-mode-local');
-      const radioSession = document.getElementById('storage-mode-session');
-      if (radioLocal && radioSession) {
-        if (isTokenInLocalStorage() || !token) {
-          radioLocal.checked = true;
-        } else {
-          radioSession.checked = true;
-        }
-      }
-
-      const descEl = document.getElementById('settings-auth-status-desc');
-      const pillEl = document.getElementById('settings-auth-pill');
-      if (descEl && pillEl) {
-        if (authRequired) {
-          descEl.innerText = 'Appliance enforces authentication (SPECTRA_ADMIN_TOKEN active).';
-          pillEl.className = 'pill pill-warning';
-          pillEl.innerText = 'ENFORCED';
-        } else {
-          descEl.innerText = 'Appliance write operations open (no SPECTRA_ADMIN_TOKEN set).';
-          pillEl.className = 'pill pill-success';
-          pillEl.innerText = 'OPEN / DEV';
-        }
-      }
-
-      const cfgTokenInput = document.getElementById('config-auth-token');
-      if (cfgTokenInput && document.activeElement !== cfgTokenInput) {
-        cfgTokenInput.value = token;
-      }
-    }
-
-    function openAdminSettingsModal(isAuthPrompt = false) {
-      const modal = document.getElementById('admin-settings-modal');
-      if (!modal) return;
-      modal.style.display = 'flex';
-
-      const input = document.getElementById('admin-token-input');
-      if (input) {
-        input.value = getAdminToken();
-        if (isAuthPrompt) {
-          setTimeout(() => { input.focus(); input.select(); }, 50);
-        }
-      }
-
-      const resultBox = document.getElementById('token-test-result');
-      if (resultBox) resultBox.style.display = 'none';
-
-      updateAuthUIState();
-    }
-
-    function closeAdminSettingsModal() {
-      const modal = document.getElementById('admin-settings-modal');
-      if (modal) modal.style.display = 'none';
-    }
-
-    function toggleAdminSettingsModal() {
-      const modal = document.getElementById('admin-settings-modal');
-      if (!modal) return;
-      if (modal.style.display === 'flex') closeAdminSettingsModal();
-      else openAdminSettingsModal();
-    }
-
-    function toggleTokenVisibility() {
-      const input = document.getElementById('admin-token-input');
-      const btn = document.getElementById('btn-toggle-token-vis');
-      if (!input) return;
-      if (input.type === 'password') {
-        input.type = 'text';
-        if (btn) btn.innerText = '🔒';
-      } else {
-        input.type = 'password';
-        if (btn) btn.innerText = '👁️';
-      }
-    }
-
-    function onAdminTokenInputChanged() {
-      const resultBox = document.getElementById('token-test-result');
-      if (resultBox) resultBox.style.display = 'none';
-    }
-
-    function onStorageModeChanged() {
-      const token = document.getElementById('admin-token-input')?.value?.trim() || getAdminToken();
-      const useLocal = document.getElementById('storage-mode-local')?.checked ?? true;
-      if (token) {
-        setAdminToken(token, useLocal);
-      }
-    }
-
-    async function testAdminToken() {
-      const input = document.getElementById('admin-token-input');
-      const token = input ? input.value.trim() : '';
-      const resultBox = document.getElementById('token-test-result');
-      const btn = document.getElementById('btn-test-token');
-      if (!resultBox) return;
-
-      if (btn) { btn.disabled = true; btn.innerText = '⏳ Testing...'; }
-      resultBox.style.display = 'block';
-
-      try {
-        const headers = {};
-        if (token) {
-          headers['Authorization'] = 'Bearer ' + token;
-          headers['x-spectra-admin-token'] = token;
-        }
-        const res = await fetch('/admin/api/v1/auth/verify', {
-          method: 'POST',
-          headers
-        });
-        const data = await res.json();
-        if (res.ok && data.authenticated) {
-          resultBox.style.background = 'rgba(63, 185, 80, 0.15)';
-          resultBox.style.border = '1px solid var(--success)';
-          resultBox.style.color = '#3fb950';
-          resultBox.innerHTML = `✅ <strong>Verified:</strong> ${escapeHtml(data.message || 'Token accepted by gateway')}`;
-          const useLocal = document.getElementById('storage-mode-local')?.checked ?? true;
-          setAdminToken(token, useLocal);
-        } else {
-          resultBox.style.background = 'rgba(248, 81, 73, 0.15)';
-          resultBox.style.border = '1px solid var(--danger)';
-          resultBox.style.color = '#f85149';
-          resultBox.innerHTML = `❌ <strong>Rejected:</strong> ${escapeHtml(data.message || data.error || 'Token rejected (HTTP 401)')}`;
-        }
-      } catch (err) {
-        resultBox.style.background = 'rgba(248, 81, 73, 0.15)';
-        resultBox.style.border = '1px solid var(--danger)';
-        resultBox.style.color = '#f85149';
-        resultBox.innerHTML = `❌ <strong>Error:</strong> Failed to reach /admin/api/v1/auth/verify (${escapeHtml(err.message)})`;
-      } finally {
-        if (btn) { btn.disabled = false; btn.innerText = '⚡ Test'; }
-      }
-    }
-
-    function saveAdminSettingsAndClose() {
-      const input = document.getElementById('admin-token-input');
-      const token = input ? input.value.trim() : '';
-      const useLocal = document.getElementById('storage-mode-local')?.checked ?? true;
-      setAdminToken(token, useLocal);
-      showToast(token ? '🛡️ Admin token saved successfully' : 'ℹ️ Admin token cleared', 'success');
-      closeAdminSettingsModal();
-    }
-
-    function clearAdminTokenAndNotify() {
-      clearAdminToken();
-      const input = document.getElementById('admin-token-input');
-      if (input) input.value = '';
-      const resultBox = document.getElementById('token-test-result');
-      if (resultBox) resultBox.style.display = 'none';
-      showToast('🗑️ Admin token removed from browser storage', 'info');
-    }
-
-    function formatUptime(secs) {
-      const h = Math.floor(secs / 3600);
-      const m = Math.floor((secs % 3600) / 60);
-      const s = secs % 60;
-      if (h > 0) return `${h}h ${m}m ${s}s`;
-      if (m > 0) return `${m}m ${s}s`;
-      return `${s}s`;
-    }
-
-    async function loadStatus() {
-      const status = await fetchJSON('/admin/api/v1/status');
-      if (status) {
-        cachedStatus = status;
-        updateAuthUIState();
-        document.getElementById('uptime-display').innerText = 'Uptime: ' + formatUptime(status.uptime_seconds);
-        document.getElementById('kpi-broker-method').innerText = status.broker_method;
-        document.getElementById('kpi-broker-addr').innerText = 'Target: ' + status.broker_addr;
-        document.getElementById('gateway-status').innerText = status.broker_status.toUpperCase();
-
-        const defaultPolicy = status.mode_a_dispatch_policy || status.sync_dispatch_policy || 'response_with_failure';
-        const policyEl = document.getElementById('kpi-dispatch-policy');
-        if (policyEl) {
-          policyEl.innerText = defaultPolicy;
-        }
-
-        renderMatrix();
-
-        if (status.apps && Array.isArray(status.apps)) {
-          const appSelect = document.getElementById('app-select');
-          if (appSelect) {
-            const currentVal = appSelect.value;
-            const appsJson = JSON.stringify(status.apps);
-            if (appsJson !== JSON.stringify(knownApps)) {
-              knownApps = status.apps;
-              let optionsHtml = '<option value="all">🏢 All Applications</option>';
-              for (const app of status.apps) {
-                const label = app.name ? `${app.name} (${app.id})` : app.id;
-                optionsHtml += `<option value="${escapeHtml(app.id)}">${escapeHtml(label)}</option>`;
-              }
-              appSelect.innerHTML = optionsHtml;
-              if (status.apps.some(a => a.id === currentVal) || currentVal === 'all') {
-                appSelect.value = currentVal;
-              }
-            }
-          }
-        }
-      }
-    }
-
-    // 1. Load Event Sink & NATS JetStream Telemetry
-    async function loadEventSink() {
-      const data = await fetchJSON('/admin/api/v1/eventsink');
-      if (!data) return;
-
-      if (data.brokerType) {
-        document.getElementById('eventsink-section-title').innerText = `${data.brokerType} Event Sink & Consumer Observability`;
-      }
-      if (data.capabilities && data.capabilities.length > 0) {
-        document.getElementById('eventsink-capabilities').innerHTML = data.capabilities.map(c => `<span class="pill pill-mode-b" style="font-size: 11px;">${c}</span>`).join('');
-      } else {
-        document.getElementById('eventsink-capabilities').innerHTML = '';
-      }
-
-      const statusBadge = document.getElementById('eventsink-status-badge');
-      if (data.status === 'online') {
-        statusBadge.className = 'pill pill-success';
-        statusBadge.innerText = 'Online';
-      } else {
-        statusBadge.className = 'pill pill-warning';
-        statusBadge.innerText = data.status.toUpperCase();
-      }
-
-      if (data.stream) {
-        const s = data.stream;
-        document.getElementById('stream-name').innerText = s.name;
-        document.getElementById('stream-storage').innerText = `Storage: ${s.storage}`;
-        document.getElementById('stream-messages').innerText = s.messages;
-        document.getElementById('stream-bytes').innerText = `Size: ${s.bytesFormatted}`;
-        document.getElementById('stream-seq').innerText = `Seq: ${s.firstSeq} → ${s.lastSeq}`;
-        document.getElementById('stream-subjects').innerText = `Subjects: ${s.subjects.join(', ')}`;
-        document.getElementById('stream-consumer-count').innerText = s.consumerCount;
-
-        // KPI Update
-        document.getElementById('kpi-stream-msgs').innerText = `${s.messages} msgs`;
-      }
-
-      // Consumers Table
-      const tbody = document.getElementById('table-consumers');
-      if (!data.consumers || data.consumers.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="9" style="text-align: center; color: var(--text-muted);">No durable consumers bound to this stream.</td></tr>';
-        document.getElementById('kpi-stream-lag').innerText = '0 active consumers';
-        return;
-      }
-
-      // Query registered workers to correlate worker ID to app_id
-      const registeredWorkers = (await fetchJSON('/admin/api/v1/workers')) || [];
-      const workerAppMap = {};
-      for (const w of registeredWorkers) {
-        if (w.workerId && w.appId) {
-          workerAppMap[w.workerId] = w.appId;
-        }
-      }
-
-      let consumers = data.consumers;
-      if (selectedAppFilter !== 'all') {
-        consumers = consumers.filter(c => {
-          const registeredApp = workerAppMap[c.name];
-          if (registeredApp) return registeredApp === selectedAppFilter;
-          if (c.filterSubject && (c.filterSubject.includes(`.${selectedAppFilter}.`) || c.filterSubject.endsWith(`.${selectedAppFilter}`))) return true;
-          if (c.name.toLowerCase().includes(selectedAppFilter.toLowerCase())) return true;
-          return c.filterSubject === 'mutation.*' || c.filterSubject === 'mutation.>' || c.filterSubject === '*';
-        });
-      }
-
-      if (consumers.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="9" style="text-align: center; color: var(--text-muted);">No durable consumers found matching application '${escapeHtml(selectedAppFilter)}'.</td></tr>`;
-        return;
-      }
-
-      let totalLag = 0;
-      let totalUnacked = 0;
-      tbody.innerHTML = consumers.map(c => {
-        totalLag += c.numPending;
-        totalUnacked += c.numAckPending;
-
-        let detectedApp = workerAppMap[c.name];
-        if (!detectedApp && c.filterSubject) {
-          const parts = c.filterSubject.split('.');
-          if (parts.length >= 2 && parts[0] === 'mutation' && parts[1] !== '*' && parts[1] !== '>') {
-            detectedApp = parts[1];
-          }
-        }
-        if (!detectedApp && c.name.toLowerCase().includes('coeval')) detectedApp = 'coeval';
-        if (!detectedApp && c.name.toLowerCase().includes('humanbase')) detectedApp = 'humanbase';
-
-        const lagPill = c.numPending === 0
-          ? '<span class="pill pill-success">0 lag (Up to date)</span>'
-          : `<span class="pill pill-warning">${c.numPending} pending</span>`;
-
-        const unackedPill = c.numAckPending === 0
-          ? '<span class="pill pill-success">0 unacked</span>'
-          : `<span class="pill pill-danger">${c.numAckPending} unacked</span>`;
-
-        const connPill = c.pushBound
-          ? '<span class="pill pill-success">● Connected (Push)</span>'
-          : '<span class="pill pill-monolith">Pull / Idle</span>';
-
-        return `
-          <tr>
-            <td><strong><code>${c.name}</code></strong></td>
-            <td>${getAppBadge(detectedApp)}</td>
-            <td><code>${c.filterSubject || '*'}</code></td>
-            <td>${lagPill}</td>
-            <td>${unackedPill}</td>
-            <td><code>${c.numRedelivered}</code></td>
-            <td><code>${c.lastDeliveredSeq} / ${c.ackFloorSeq}</code></td>
-            <td>${connPill}</td>
-            <td>
-              <button class="btn btn-sm" onclick="openWorkerLogsModal('${escapeHtml(c.name)}')" style="padding: 3px 9px; font-size: 11px; background: #0284c7; color: white; border: none; border-radius: 4px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;">
-                📄 Logs
-              </button>
-            </td>
-          </tr>
-        `;
-      }).join('');
-
-      document.getElementById('stream-lag-summary').innerText = `Total Unacked: ${totalUnacked}`;
-      document.getElementById('kpi-stream-lag').innerText = totalLag === 0 ? '0 lag (Up to date)' : `${totalLag} msgs lag`;
-    }
-
-    // 2. Load Live Traffic & Activity Inspector
-    async function loadTraffic() {
-      const url = selectedAppFilter !== 'all'
-        ? `/admin/api/v1/traffic?app=${encodeURIComponent(selectedAppFilter)}`
-        : '/admin/api/v1/traffic';
-      const data = await fetchJSON(url);
-      if (!data) return;
-
-      rawTrafficRecords = data.records || [];
-      const stats = data.stats;
-      if (stats) {
-        document.getElementById('kpi-traffic-total').innerText = `${stats.totalRequests} reqs`;
-        document.getElementById('kpi-traffic-latency').innerText = `Avg Latency: ${stats.avgLatencyMs.toFixed(2)}ms`;
-
-        const asyncCount = stats.asyncRequests !== undefined ? stats.asyncRequests : stats.modeBRequests;
-        const syncCount = stats.syncRequests !== undefined ? stats.syncRequests : stats.modeARequests;
-
-        document.getElementById('traffic-stat-total').innerText = stats.totalRequests;
-        if (document.getElementById('traffic-stat-async')) document.getElementById('traffic-stat-async').innerText = asyncCount;
-        if (document.getElementById('traffic-stat-sync')) document.getElementById('traffic-stat-sync').innerText = syncCount;
-        if (document.getElementById('traffic-stat-mode-b')) document.getElementById('traffic-stat-mode-b').innerText = asyncCount;
-        if (document.getElementById('traffic-stat-mode-a')) document.getElementById('traffic-stat-mode-a').innerText = syncCount;
-        document.getElementById('traffic-stat-errors').innerText = stats.errorRequests;
-        document.getElementById('traffic-stat-latency').innerText = `${stats.avgLatencyMs.toFixed(2)}ms`;
-      }
-
-      renderTrafficTable();
-    }
-
-    function renderTrafficTable() {
-      const tbody = document.getElementById('table-traffic');
-      let filtered = rawTrafficRecords;
-
-      if (selectedAppFilter !== 'all') {
-        filtered = filtered.filter(r => (r.appId || r.app_id || 'default') === selectedAppFilter);
-      }
-
-      if (currentFilter === 'mutations') {
-        filtered = filtered.filter(r => r.operationType === 'Mutation');
-      } else if (currentFilter === 'queries') {
-        filtered = filtered.filter(r => r.operationType === 'Query');
-      } else if (currentFilter === 'async' || currentFilter === 'mode-b') {
-        filtered = filtered.filter(r => r.mode.includes('Async') || r.mode.includes('Mode B'));
-      } else if (currentFilter === 'sync' || currentFilter === 'mode-a') {
-        filtered = filtered.filter(r => r.mode.includes('Sync') || r.mode.includes('Mode A'));
-      } else if (currentFilter === 'errors') {
-        filtered = filtered.filter(r => r.statusCode >= 400 || (r.receiptStatus && r.receiptStatus.includes('FAIL')));
-      } else if (currentFilter === 'audited') {
-        filtered = filtered.filter(r => r.auditTag || r.audit_tag);
-      }
-
-      if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="9" style="text-align: center; color: var(--text-muted);">No matching transactions recorded.</td></tr>';
-        return;
-      }
-
-      let html = '';
-      for (const r of filtered) {
-        let modePillClass = 'pill-mode-b';
-        if (r.mode.includes('Sync') || r.mode.includes('Mode A')) modePillClass = 'pill-query';
-        else if (r.mode.includes('Replay')) modePillClass = 'pill-replay';
-        else if (r.mode.includes('Reject')) modePillClass = 'pill-danger';
-
-        const statusPill = r.statusCode < 300
-          ? `<span class="pill pill-success">${r.statusCode} OK</span>`
-          : `<span class="pill pill-danger">${r.statusCode}</span>`;
-
-        const isExpanded = expandedRowId === r.id;
-        const appVal = r.appId || r.app_id || 'default';
-        const auditTag = r.auditTag || r.audit_tag;
-        const auditRule = r.auditRule || r.audit_rule;
-        const auditBadge = auditTag
-          ? `<span class="pill pill-warning" style="margin-left: 6px; font-size: 11px;" title="CEL Audit Rule: ${escapeHtml(auditRule || '')}">🏷️ ${escapeHtml(auditTag)}</span>`
-          : '';
-
-        html += `
-          <tr class="traffic-row" onclick="toggleRowDetails('${r.id}')">
-            <td><code style="color: var(--text-muted);">${r.timestampFormatted}</code></td>
-            <td>${getAppBadge(appVal)}</td>
-            <td><strong>${r.method}</strong></td>
-            <td><strong>${r.operationName || '<em>anonymous</em>'}</strong>${auditBadge}</td>
-            <td><span class="pill pill-monolith">${r.operationType}</span></td>
-            <td><span class="pill ${modePillClass}">${r.mode}</span></td>
-            <td><code style="font-size: 11px;">${r.target}</code></td>
-            <td>${statusPill}</td>
-            <td><code>${r.latencyMs.toFixed(2)}ms</code></td>
-          </tr>
-        `;
-
-        let formattedVars = r.variablesPreview;
-        if (r.variablesPreview) {
-          try {
-            formattedVars = JSON.stringify(JSON.parse(r.variablesPreview), null, 2);
-          } catch (_) {}
-        }
-
-        let formattedError = r.errorPreview;
-        if (r.errorPreview) {
-          try {
-            formattedError = JSON.stringify(JSON.parse(r.errorPreview), null, 2);
-          } catch (_) {}
-        }
-
-        let formattedResponse = r.responsePreview;
-        if (r.responsePreview) {
-          try {
-            formattedResponse = JSON.stringify(JSON.parse(r.responsePreview), null, 2);
-          } catch (_) {}
-        }
-
-        if (isExpanded) {
-          html += `
-            <tr class="drawer-row">
-              <td colspan="9">
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 12px;">
-                  <div><span class="meta-key">Application:</span><br><span class="meta-val">${escapeHtml(appVal)}</span></div>
-                  <div><span class="meta-key">Command ID (UUIDv7):</span><br><span class="meta-val">${r.id}</span></div>
-                  <div><span class="meta-key">HLC Timestamp:</span><br><span class="meta-val">${r.hlc}</span></div>
-                  <div><span class="meta-key">Client IP:</span><br><span class="meta-val">${r.clientIp}</span></div>
-                  <div><span class="meta-key">Receipt Status:</span><br><span class="meta-val">${r.receiptStatus || 'N/A'}</span></div>
-                  ${auditTag ? `<div><span class="meta-key">CEL Audit Flag:</span><br><span class="pill pill-warning">🏷️ ${escapeHtml(auditTag)}</span> ${auditRule ? `<span style="font-size: 11px; color: var(--text-muted);">(${escapeHtml(auditRule)})</span>` : ''}</div>` : ''}
-                </div>
-                ${r.queryPreview ? `
-                  <div style="margin-top: 8px;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                      <span class="meta-key">GraphQL Query:</span>
-                      <button class="btn btn-sm" onclick="copyDrawerCode(this)" title="Copy GraphQL Query">Copy</button>
-                    </div>
-                    <div class="code-box" style="white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.5; color: #cbd5e1; background: #0b1329; border: 1px solid #1e293b; padding: 10px; border-radius: 6px;">${escapeHtml(r.queryPreview)}</div>
-                  </div>
-                ` : ''}
-                ${r.variablesPreview ? `
-                  <div style="margin-top: 8px;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                      <span class="meta-key">GraphQL Variables:</span>
-                      <button class="btn btn-sm" onclick="copyDrawerCode(this)" title="Copy Variables JSON">Copy</button>
-                    </div>
-                    <div class="code-box" style="white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.5; color: #cbd5e1; background: #0b1329; border: 1px solid #1e293b; padding: 10px; border-radius: 6px;">${escapeHtml(formattedVars)}</div>
-                  </div>
-                ` : ''}
-                ${r.errorPreview ? `
-                  <div style="margin-top: 8px;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                      <span class="meta-key" style="color: var(--danger); font-weight: 600;">Upstream Error Response Preview (Bounded 4KB):</span>
-                      <button class="btn btn-sm" onclick="copyDrawerCode(this)" title="Copy Error JSON">Copy</button>
-                    </div>
-                    <div class="code-box" style="white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.5; color: #f87171; background: #1c1012; border: 1px solid rgba(248, 81, 73, 0.4); padding: 10px; border-radius: 6px;">${escapeHtml(formattedError)}</div>
-                  </div>
-                ` : ''}
-                ${r.responsePreview && !r.errorPreview ? `
-                  <div style="margin-top: 8px;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                      <span class="meta-key" style="color: var(--accent-cyan); font-weight: 600;">Audited Response Body Preview (Bounded 4KB):</span>
-                      <button class="btn btn-sm" onclick="copyDrawerCode(this)" title="Copy Response JSON">Copy</button>
-                    </div>
-                    <div class="code-box" style="white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.5; color: #7ee787; background: #050911; border: 1px solid var(--border); padding: 10px; border-radius: 6px;">${escapeHtml(formattedResponse)}</div>
-                  </div>
-                ` : ''}
-              </td>
-            </tr>
-          `;
-        }
-      }
-
-      tbody.innerHTML = html;
-    }
-
-    function toggleRowDetails(id) {
-      if (expandedRowId === id) {
-        expandedRowId = null;
-      } else {
-        expandedRowId = id;
-      }
-      renderTrafficTable();
-    }
-
-    function setTrafficFilter(filter) {
-      currentFilter = filter;
-      const btns = {
-        'all': 'btn-filter-all',
-        'mutations': 'btn-filter-mutations',
-        'queries': 'btn-filter-queries',
-        'async': 'btn-filter-async',
-        'sync': 'btn-filter-sync',
-        'mode-b': 'btn-filter-mode-b',
-        'errors': 'btn-filter-errors',
-        'audited': 'btn-filter-audited',
-      };
-      for (const [k, id] of Object.entries(btns)) {
-        const el = document.getElementById(id);
-        if (el) {
-          if (k === filter) el.classList.add('btn-active');
-          else el.classList.remove('btn-active');
-        }
-      }
-      renderTrafficTable();
-    }
-
-    async function clearTraffic() {
-      await fetch('/admin/api/v1/traffic/clear', { method: 'POST' });
-      rawTrafficRecords = [];
-      expandedRowId = null;
-      loadTraffic();
-    }
-
-    function toggleAutoRefresh() {
-      autoRefreshActive = !autoRefreshActive;
-      const btn = document.getElementById('btn-toggle-auto');
-      if (autoRefreshActive) {
-        btn.innerText = '● Live (2s)';
-        btn.className = 'btn btn-primary';
-      } else {
-        btn.innerText = '○ Paused';
-        btn.className = 'btn';
-      }
-    }
-
-    function escapeHtml(str) {
-      return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    }
-
-    function copyDrawerCode(btn) {
-      const codeBox = btn.closest('div').nextElementSibling;
-      if (!codeBox) return;
-      const text = codeBox.innerText;
-      navigator.clipboard.writeText(text).then(() => {
-        const orig = btn.innerText;
-        btn.innerText = 'Copied!';
-        btn.style.borderColor = 'var(--primary)';
-        btn.style.color = 'var(--primary)';
-        setTimeout(() => {
-          btn.innerText = orig;
-          btn.style.borderColor = '';
-          btn.style.color = '';
-        }, 1500);
-      }).catch(err => {
-        console.error('Clipboard copy failed:', err);
-      });
-    }
-
-    // 3. Load Routes & Schema
-    async function loadRoutes() {
-      const data = await fetchJSON('/admin/api/v1/routes');
-      if (!data) return;
-      cachedRoutes = data;
-      renderMatrix();
-    }
-
-    async function loadSchema() {
-      const data = await fetchJSON('/admin/api/v1/schema');
-      if (!data) return;
-      cachedSchema = data;
-
-      const asyncCount = data.async_count !== undefined ? data.async_count : (data.mode_b_count || 0);
-      const targetedCount = data.targeted_count !== undefined ? data.targeted_count : (data.strangled_count || 0);
-      const defaultCount = data.default_fallback_count !== undefined ? data.default_fallback_count : (data.monolith_fallback_count || 0);
-
-      const pct = (data.coverage_percent || 0).toFixed(1);
-      document.getElementById('kpi-migration-pct').innerText = pct + '%';
-      document.getElementById('kpi-migration-meta').innerText = `${asyncCount + targetedCount} / ${data.total_mutations} Offloaded (Async / Targeted)`;
-
-      const total = data.total_mutations || 1;
-      const asyncPct = ((asyncCount / total) * 100).toFixed(1);
-      const targetedPct = ((targetedCount / total) * 100).toFixed(1);
-      const defaultPct = ((defaultCount / total) * 100).toFixed(1);
-
-      if (document.getElementById('seg-async')) document.getElementById('seg-async').style.width = asyncPct + '%';
-      if (document.getElementById('seg-targeted')) document.getElementById('seg-targeted').style.width = targetedPct + '%';
-      if (document.getElementById('seg-default')) document.getElementById('seg-default').style.width = defaultPct + '%';
-
-      if (document.getElementById('count-async')) document.getElementById('count-async').innerText = asyncCount;
-      if (document.getElementById('count-targeted')) document.getElementById('count-targeted').innerText = targetedCount;
-      if (document.getElementById('count-default')) document.getElementById('count-default').innerText = defaultCount;
-
-      const driftBox = document.getElementById('drift-container');
-      const driftList = document.getElementById('drift-list');
-      if (data.drifted_routes && data.drifted_routes.length > 0) {
-        driftBox.style.display = 'block';
-        driftList.innerHTML = data.drifted_routes.map(d => `<li>${escapeHtml(d)}</li>`).join('');
-      } else {
-        driftBox.style.display = 'none';
-      }
-
-      renderMatrix();
-    }
-
-    function toSnakeCase(str) {
-      return (str || '').replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`).replace(/^_/, '');
-    }
-
-    function setMatrixFilter(filter) {
-      matrixFilter = filter;
-      const buttons = ['all', 'async', 'sync', 'fallback', 'override', 'chassis', 'drift'];
-      buttons.forEach(b => {
-        const btn = document.getElementById(`btn-matrix-${b}`);
-        if (btn) {
-          if (b === filter) btn.classList.add('btn-active');
-          else btn.classList.remove('btn-active');
-        }
-      });
-      renderMatrix();
-    }
-
-    function onMatrixSearch(query) {
-      matrixSearchQuery = (query || '').trim().toLowerCase();
-      renderMatrix();
-    }
-
-    function renderMatrix() {
-      const tbody = document.getElementById('table-matrix-operations');
-      if (!tbody) return;
-
-      const routes = (cachedRoutes && cachedRoutes.routes) ? cachedRoutes.routes : [];
-      const mutations = (cachedSchema && cachedSchema.mutations) ? cachedSchema.mutations : [];
-      const defaultUpstreamAddr = (cachedRoutes && cachedRoutes.default_upstream_addr) ? cachedRoutes.default_upstream_addr : '127.0.0.1:4000';
-      const defaultPolicy = (cachedStatus && (cachedStatus.mode_a_dispatch_policy || cachedStatus.sync_dispatch_policy))
-        ? (cachedStatus.mode_a_dispatch_policy || cachedStatus.sync_dispatch_policy)
-        : 'response_with_failure';
-
-      const routeByOp = new Map();
-      const routeByName = new Map();
-      for (const r of routes) {
-        if (r.operation) routeByOp.set(r.operation, r);
-        if (r.name) routeByName.set(r.name, r);
-      }
-
-      const rows = [];
-      const processedRouteOps = new Set();
-
-      // 1. Process schema mutations
-      for (const m of mutations) {
-        const matchedRoute = (m.route_name && routeByName.get(m.route_name)) || routeByOp.get(m.field_name);
-        if (matchedRoute) {
-          processedRouteOps.add(matchedRoute.operation);
-        }
-
-        const opName = m.field_name;
-        const routeId = matchedRoute ? matchedRoute.name : (m.route_name || null);
-        const isModeB = (matchedRoute && (matchedRoute.mode === 'Async' || matchedRoute.mode === 'B')) || m.classification === 'AsyncReceipt' || m.classification === 'EdgeTerminatedModeB';
-        const isTargeted = !isModeB && ((matchedRoute && matchedRoute.upstream && matchedRoute.upstream !== 'default') || m.classification === 'TargetedService' || m.classification === 'Strangled');
-        const isConfiguredRoute = !isModeB && !isTargeted && (routeId !== null || m.classification === 'ConfiguredRoute');
-        const isFallback = !isModeB && !isTargeted && !isConfiguredRoute;
-
-        const modeLabel = isModeB ? 'Async (Mode B)' : 'Sync (Mode A)';
-        const upstreamName = matchedRoute ? matchedRoute.upstream : (m.target_upstream || 'default');
-        const upstreamAddr = matchedRoute ? matchedRoute.upstream_addr : (isFallback ? defaultUpstreamAddr : '—');
-        const dispatchPolicy = matchedRoute ? matchedRoute.dispatch_policy : (isModeB ? 'event_sink' : (m.dispatch_policy || defaultPolicy));
-        const isOverride = matchedRoute ? matchedRoute.is_policy_override : (m.is_policy_override || false);
-        const receiptStatus = matchedRoute ? matchedRoute.receipt_status : (m.receipt_status || 'ACCEPTED');
-        const enabled = matchedRoute ? matchedRoute.enabled : true;
-        const interceptors = matchedRoute ? (matchedRoute.interceptors || []) : [];
-
-        rows.push({
-          operation: opName,
-          routeId: routeId,
-          mode: modeLabel,
-          isModeB: isModeB,
-          isTargeted: isTargeted,
-          isConfiguredRoute: isConfiguredRoute,
-          isFallback: isFallback,
-          upstream: upstreamName,
-          upstreamAddr: upstreamAddr,
-          dispatchPolicy: dispatchPolicy,
-          isOverride: isOverride,
-          receiptStatus: receiptStatus,
-          enabled: enabled,
-          interceptors: interceptors,
-          inSchema: true,
-          isDrifted: false,
-        });
-      }
-
-      // 2. Process configured routes not in schema (chassis, drifted or uninspected)
-      for (const r of routes) {
-        if (!processedRouteOps.has(r.operation)) {
-          const isModeB = r.mode === 'Async' || r.mode === 'B';
-          const isChassis = (r.interceptors && r.interceptors.includes('deploy_guard')) ||
-            ['deployFluxcell', 'activateFluxcell', 'removeFluxcell'].includes(r.operation);
-          const isDrifted = !isChassis && (r.enabled !== false) && cachedSchema && (cachedSchema.total_mutations > 0 || (cachedSchema.drifted_routes && cachedSchema.drifted_routes.length > 0));
-          rows.push({
-            operation: r.operation,
-            routeId: r.name,
-            mode: isModeB ? 'Async (Mode B)' : 'Sync (Mode A)',
-            isModeB: isModeB,
-            isChassis: isChassis,
-            isTargeted: !isModeB && !isChassis && r.upstream && r.upstream !== 'default',
-            isConfiguredRoute: !isModeB && !isChassis && (!r.upstream || r.upstream === 'default'),
-            isFallback: false,
-            upstream: isChassis ? 'edge (spectra-flux)' : r.upstream,
-            upstreamAddr: isChassis ? 'chassis internal' : r.upstream_addr,
-            dispatchPolicy: r.dispatch_policy,
-            isOverride: r.is_policy_override,
-            receiptStatus: r.receipt_status,
-            enabled: r.enabled,
-            interceptors: r.interceptors || [],
-            inSchema: false,
-            isDrifted: isDrifted,
-          });
-        }
-      }
-
-      // If no data loaded yet
-      if (rows.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 24px;">Awaiting schema introspection and route configuration...</td></tr>';
-        const countEl = document.getElementById('matrix-match-count');
-        if (countEl) countEl.innerText = '0 operations';
-        return;
-      }
-
-      // Filter rows
-      let filtered = rows;
-      if (matrixFilter === 'async') {
-        filtered = filtered.filter(r => r.isModeB);
-      } else if (matrixFilter === 'sync') {
-        filtered = filtered.filter(r => r.isTargeted || r.isConfiguredRoute);
-      } else if (matrixFilter === 'fallback') {
-        filtered = filtered.filter(r => r.isFallback);
-      } else if (matrixFilter === 'override') {
-        filtered = filtered.filter(r => r.isOverride);
-      } else if (matrixFilter === 'chassis') {
-        filtered = filtered.filter(r => r.isChassis);
-      } else if (matrixFilter === 'drift') {
-        filtered = filtered.filter(r => r.isDrifted);
-      }
-
-      if (matrixSearchQuery) {
-        filtered = filtered.filter(r => {
-          const op = (r.operation || '').toLowerCase();
-          const route = (r.routeId || '').toLowerCase();
-          const up = (r.upstream || '').toLowerCase();
-          const addr = (r.upstreamAddr || '').toLowerCase();
-          const policy = (r.dispatchPolicy || '').toLowerCase();
-          return op.includes(matrixSearchQuery) ||
-                 route.includes(matrixSearchQuery) ||
-                 up.includes(matrixSearchQuery) ||
-                 addr.includes(matrixSearchQuery) ||
-                 policy.includes(matrixSearchQuery);
-        });
-      }
-
-      const countEl = document.getElementById('matrix-match-count');
-      if (countEl) {
-        countEl.innerText = `Showing ${filtered.length} of ${rows.length} operations`;
-      }
-
-      if (filtered.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 24px;">No operations matching filter "${escapeHtml(matrixSearchQuery || matrixFilter)}".</td></tr>`;
-        return;
-      }
-
-      tbody.innerHTML = filtered.map(r => {
-        let aliasBadge = '';
-        if (r.routeId && r.routeId !== r.operation && r.routeId !== toSnakeCase(r.operation)) {
-          aliasBadge = `<div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Alias: <code>${escapeHtml(r.routeId)}</code></div>`;
-        }
-
-        const routeHtml = r.routeId
-          ? `<strong><code>${escapeHtml(r.routeId)}</code></strong>`
-          : `<span style="color: var(--text-muted); font-style: italic;">— (monolith fallback)</span>`;
-
-        const modePill = r.isModeB
-          ? '<span class="pill pill-mode-b">⚡ Async (Mode B)</span>'
-          : '<span class="pill pill-strangled">🔀 Sync (Mode A)</span>';
-
-        let targetHtml = '';
-        if (r.isChassis) {
-          targetHtml = `<div><span class="pill pill-mode-b">Edge Chassis</span></div><div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">spectra-flux worker</div>`;
-        } else if (r.isModeB) {
-          targetHtml = `<div><span class="pill pill-mode-b">Event Sink</span></div><div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Receipt: <code>${escapeHtml(r.receiptStatus || 'ACCEPTED')}</code></div>`;
-        } else if (r.upstream && r.upstream !== 'default') {
-          targetHtml = `<div><span class="pill pill-upstream">${escapeHtml(r.upstream)}</span></div><div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;"><code>${escapeHtml(r.upstreamAddr)}</code></div>`;
-        } else {
-          targetHtml = `<div><span class="pill pill-monolith">default</span></div><div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;"><code>${escapeHtml(r.upstreamAddr)}</code></div>`;
-        }
-
-        let policyPill = '';
-        if (r.isChassis) {
-          policyPill = '<span class="pill pill-mode-b" style="font-size: 11px;">deploy_guard</span>';
-        } else if (r.isModeB) {
-          policyPill = '<span class="pill pill-monolith" style="font-size: 11px;">— (Async Receipt)</span>';
-        } else {
-          const pol = r.dispatchPolicy || 'response_with_failure';
-          let polColorClass = 'pill-success';
-          if (pol === 'none') polColorClass = 'pill-monolith';
-          else if (pol === 'raw_audit') polColorClass = 'pill-replay';
-          else if (pol === 'response_only') polColorClass = 'pill-mode-b';
-
-          const tagHtml = r.isOverride
-            ? '<span class="pill pill-policy-override" style="font-size: 10px; margin-left: 4px;" title="Route-level explicit override">override</span>'
-            : '<span class="pill pill-policy-inherited" style="font-size: 10px; margin-left: 4px;" title="Inherited from global [gql.sync]">inherited</span>';
-
-          policyPill = `<span class="pill ${polColorClass}" style="font-size: 11.5px;">${escapeHtml(pol)}</span>${tagHtml}`;
-        }
-
-        let statusPill = '';
-        if (r.enabled === false) {
-          statusPill = r.isChassis
-            ? '<span class="pill pill-monolith">⏸ Chassis (Disabled)</span>'
-            : '<span class="pill pill-danger">⏸ Disabled</span>';
-        } else if (r.isChassis) {
-          statusPill = '<span class="pill pill-mode-b">⚡ Chassis Management</span>';
-        } else if (r.isDrifted) {
-          statusPill = '<span class="pill pill-warning">⚠️ Schema Drift</span>';
-        } else if (r.isModeB) {
-          statusPill = '<span class="pill pill-success">✓ Edge Terminated</span>';
-        } else if (r.isTargeted) {
-          statusPill = '<span class="pill pill-success">✓ Strangled</span>';
-        } else if (r.isConfiguredRoute) {
-          statusPill = '<span class="pill pill-primary">🔀 Configured Route</span>';
-        } else {
-          statusPill = '<span class="pill pill-monolith">🌐 Monolith Fallback</span>';
-        }
-
-        let interceptorsHtml = '<span style="color: var(--text-muted);">—</span>';
-        if (r.interceptors && r.interceptors.length > 0) {
-          interceptorsHtml = r.interceptors.map(i => `<span class="pill pill-warning" style="font-size: 11px; margin-right: 4px;">🛡️ ${escapeHtml(i)}</span>`).join('');
-        }
-
-        return `
-          <tr>
-            <td style="white-space: nowrap;">
-              <div style="font-weight: 700; color: var(--text-bright); font-size: 13.5px; white-space: nowrap;">${escapeHtml(r.operation)}</div>
-              ${aliasBadge}
-            </td>
-            <td style="white-space: nowrap;">${routeHtml}</td>
-            <td style="white-space: nowrap;">${modePill}</td>
-            <td style="white-space: nowrap;">${targetHtml}</td>
-            <td style="white-space: nowrap;">${policyPill}</td>
-            <td style="white-space: nowrap;">${statusPill}</td>
-            <td style="white-space: nowrap;">${interceptorsHtml}</td>
-          </tr>
-        `;
-      }).join('');
-    }
-
-    async function loadIdemp() {
-      const idemp = await fetchJSON('/admin/api/v1/idempotency');
-      if (idemp) {
-        document.getElementById('kpi-idemp-backend').innerText = idemp.backend.toUpperCase();
-        document.getElementById('kpi-idemp-meta').innerText = `TTL: ${idemp.ttl_secs}s | Max: ${idemp.max_capacity} | Active: ${idemp.active_records}`;
-      }
-    }
-
-    async function refreshSchema() {
-      const btn1 = document.getElementById('btn-refresh-schema');
-      const btn2 = document.getElementById('btn-refresh-schema-matrix');
-      if (btn1) { btn1.innerText = 'Refreshing...'; btn1.disabled = true; }
-      if (btn2) { btn2.innerText = 'Refreshing...'; btn2.disabled = true; }
-      try {
-        await fetch('/admin/api/v1/schema/refresh', { method: 'POST' });
-        await Promise.all([loadSchema(), loadRoutes()]);
-      } finally {
-        if (btn1) { btn1.innerText = 'Refresh Schema'; btn1.disabled = false; }
-        if (btn2) { btn2.innerText = '🔄 Refresh Schema'; btn2.disabled = false; }
-      }
-    }
-
-    function showToast(msg, type = 'info') {
-      const toast = document.getElementById('toast-notification');
-      if (!toast) return;
-      toast.innerText = msg;
-      toast.style.display = 'block';
-      toast.style.opacity = '1';
-      if (type === 'success') {
-        toast.style.background = '#1b4729';
-        toast.style.color = '#3fb950';
-        toast.style.border = '1px solid #3fb950';
-      } else if (type === 'error') {
-        toast.style.background = '#4e1c1c';
-        toast.style.color = '#f85149';
-        toast.style.border = '1px solid #f85149';
-      } else {
-        toast.style.background = '#1b2d47';
-        toast.style.color = '#58a6ff';
-        toast.style.border = '1px solid #58a6ff';
-      }
-      setTimeout(() => {
-        toast.style.opacity = '0';
-        setTimeout(() => { toast.style.display = 'none'; }, 300);
-      }, 3500);
-    }
-
-    async function rescanDns() {
-      const btn = document.getElementById('btn-rescan-dns');
-      if (btn) {
-        btn.innerText = '⏳ Scanning...';
-        btn.disabled = true;
-      }
-      try {
-        const resp = await adminFetch('/admin/api/v1/dns/rescan', { method: 'POST' });
-        const data = await resp.json();
-        if (resp.ok) {
-          const changed = data.changed_count || 0;
-          const total = data.total_upstreams || 0;
-          const duration = (data.duration_ms || 0).toFixed(1);
-          if (btn) {
-            btn.innerText = changed > 0 ? `✅ Updated (${changed}/${total})` : `✅ Up to date (${total})`;
-            btn.style.borderColor = 'var(--success)';
-            btn.style.color = '#3fb950';
-          }
-          showToast(
-            changed > 0
-              ? `🌐 DNS Rescanned: ${changed} of ${total} upstreams updated (${duration}ms)`
-              : `🌐 DNS Rescanned: all ${total} upstreams up to date (${duration}ms)`,
-            changed > 0 ? 'success' : 'info'
-          );
-          await Promise.all([loadRoutes(), loadStatus()]);
-        } else {
-          if (btn) {
-            btn.innerText = '❌ Failed';
-            btn.style.borderColor = 'var(--danger)';
-            btn.style.color = '#f85149';
-          }
-          showToast(`DNS Rescan failed: ${data.message || data.error}`, 'error');
-        }
-      } catch (err) {
-        if (btn) {
-          btn.innerText = '❌ Error';
-          btn.style.borderColor = 'var(--danger)';
-          btn.style.color = '#f85149';
-        }
-        showToast(`DNS Rescan network error: ${err.message}`, 'error');
-      } finally {
-        setTimeout(() => {
-          if (btn) {
-            btn.innerText = '🌐 Rescan DNS';
-            btn.disabled = false;
-            btn.style.borderColor = '';
-            btn.style.color = '';
-          }
-        }, 3000);
-      }
-    }
-
-    let originalConfigContent = null;
-    let isConfigMaximized = false;
-
-    function isConfigDirty() {
-      const textarea = document.getElementById('config-editor-textarea');
-      if (!textarea || originalConfigContent === null) return false;
-      return textarea.value !== originalConfigContent;
-    }
-
-    function toggleConfigMaximize() {
-      const d = document.getElementById('config-modal-dialog');
-      const btn = document.getElementById('config-maximize-btn');
-      if (!d) return;
-      isConfigMaximized = !isConfigMaximized;
-      if (isConfigMaximized) {
-        d.style.width = '100vw';
-        d.style.height = '100vh';
-        d.style.maxWidth = '100vw';
-        d.style.maxHeight = '100vh';
-        d.style.borderRadius = '0';
-        d.style.border = 'none';
-        if (btn) {
-          btn.innerText = '🗗';
-          btn.title = 'Restore Window Size';
-        }
-      } else {
-        d.style.width = '96vw';
-        d.style.height = '92vh';
-        d.style.maxWidth = '1400px';
-        d.style.maxHeight = '94vh';
-        d.style.borderRadius = '10px';
-        d.style.border = '1px solid #30363d';
-        if (btn) {
-          btn.innerText = '⛶';
-          btn.title = 'Maximize Window';
-        }
-      }
-    }
-
-    async function loadConfigData() {
-      const banner = document.getElementById('config-alert-banner');
-      if (banner) banner.style.display = 'none';
-      const data = await fetchJSON('/admin/api/v1/config');
-      if (!data) return;
-
-      const badge = document.getElementById('config-backend-badge');
-      if (badge) {
-        badge.innerText = data.backend.toUpperCase();
-        if (data.backend === 'postgres') {
-          badge.className = 'pill pill-strangled';
-        } else if (data.backend === 'redis') {
-          badge.className = 'pill pill-danger';
-        } else if (data.backend === 'file') {
-          badge.className = 'pill pill-mode-b';
-        } else {
-          badge.className = 'pill pill-monolith';
-        }
-      }
-
-      const descEl = document.getElementById('config-descriptor');
-      if (descEl) descEl.innerText = data.descriptor;
-
-      const verEl = document.getElementById('config-version');
-      if (verEl) verEl.innerText = '#' + data.version;
-
-      const hashEl = document.getElementById('config-hash');
-      if (hashEl) hashEl.innerText = data.hash ? data.hash.substring(0, 12) + '...' : '--';
-
-      const textarea = document.getElementById('config-editor-textarea');
-      if (textarea) {
-        textarea.value = data.content;
-        originalConfigContent = data.content;
-      }
-    }
-
-    function initEditorKeybindings() {
-      const textarea = document.getElementById('config-editor-textarea');
-      if (!textarea || textarea.dataset.shortcutsBound) return;
-      textarea.dataset.shortcutsBound = 'true';
-
-      textarea.addEventListener('keydown', (e) => {
-        // 1. Toggle Comment: Cmd+/ (Mac) or Ctrl+/ (Win/Linux)
-        if ((e.metaKey || e.ctrlKey) && (e.key === '/' || e.code === 'Slash')) {
-          e.preventDefault();
-          const val = textarea.value;
-          const selStart = textarea.selectionStart;
-          const selEnd = textarea.selectionEnd;
-
-          // Find start of first selected line
-          const lineStart = val.lastIndexOf('\n', selStart - 1) + 1;
-
-          // Find end of last selected line
-          let lineEnd = val.indexOf('\n', selEnd);
-          if (lineEnd === -1) lineEnd = val.length;
-          if (selEnd > selStart && val[selEnd - 1] === '\n') {
-            lineEnd = selEnd - 1;
-          }
-
-          const selectedBlock = val.substring(lineStart, lineEnd);
-          const lines = selectedBlock.split('\n');
-
-          // Check if all non-empty lines are commented
-          const nonEmpties = lines.filter(l => l.trim().length > 0);
-          const allCommented = nonEmpties.length > 0 && nonEmpties.every(l => /^\s*#/.test(l));
-
-          let transformed;
-          if (allCommented) {
-            // Uncomment: strip leading '#' and optional single space
-            transformed = lines.map(l => l.replace(/^(\s*)#\s?/, '$1'));
-          } else {
-            // Comment: prepend '# ' (preserving empty lines in multiline)
-            transformed = lines.map(l => {
-              if (l.trim().length === 0 && lines.length > 1) return l;
-              return l.replace(/^(\s*)(.*)$/, '$1# $2');
-            });
-          }
-
-          const newBlock = transformed.join('\n');
-          textarea.setRangeText(newBlock, lineStart, lineEnd, 'select');
-          textarea.dispatchEvent(new Event('input', { bubbles: true }));
-          return;
-        }
-
-        // 2. Tab / Shift+Tab Indentation
-        if (e.key === 'Tab') {
-          e.preventDefault();
-          const val = textarea.value;
-          const selStart = textarea.selectionStart;
-          const selEnd = textarea.selectionEnd;
-
-          if (!e.shiftKey && selStart === selEnd) {
-            textarea.setRangeText('  ', selStart, selEnd, 'end');
-            textarea.dispatchEvent(new Event('input', { bubbles: true }));
-          } else {
-            const lineStart = val.lastIndexOf('\n', selStart - 1) + 1;
-            let lineEnd = val.indexOf('\n', selEnd);
-            if (lineEnd === -1) lineEnd = val.length;
-            if (selEnd > selStart && val[selEnd - 1] === '\n') {
-              lineEnd = selEnd - 1;
-            }
-
-            const lines = val.substring(lineStart, lineEnd).split('\n');
-            const transformed = e.shiftKey
-              ? lines.map(l => l.replace(/^ {1,2}/, ''))
-              : lines.map(l => '  ' + l);
-
-            const newBlock = transformed.join('\n');
-            textarea.setRangeText(newBlock, lineStart, lineEnd, 'select');
-            textarea.dispatchEvent(new Event('input', { bubbles: true }));
-          }
-        }
-      });
-    }
-
-    function openConfigModal() {
-      const m = document.getElementById('config-modal');
-      if (!m) return;
-      initEditorKeybindings();
-      const tokenInput = document.getElementById('config-auth-token');
-      if (tokenInput) {
-        tokenInput.value = getAdminToken();
-      }
-      m.style.display = 'flex';
-      loadConfigData();
-    }
-
-    function closeConfigModal(force = false) {
-      if (!force && isConfigDirty()) {
-        if (!confirm('You have unsaved changes in the configuration editor.\n\nAre you sure you want to close and discard your changes?')) {
-          return false;
-        }
-      }
-      const m = document.getElementById('config-modal');
-      if (m) m.style.display = 'none';
-      return true;
-    }
-
-    function toggleConfigModal() {
-      const m = document.getElementById('config-modal');
-      if (!m) return;
-      if (m.style.display === 'flex') closeConfigModal();
-      else openConfigModal();
-    }
-
-    function showConfigBanner(isSuccess, message, details = '') {
-      const banner = document.getElementById('config-alert-banner');
-      if (!banner) return;
-      banner.style.display = 'block';
-      if (isSuccess) {
-        banner.style.background = 'rgba(63, 185, 80, 0.15)';
-        banner.style.borderColor = 'var(--success)';
-        banner.style.color = '#3fb950';
-      } else {
-        banner.style.background = 'rgba(248, 81, 73, 0.15)';
-        banner.style.borderColor = 'var(--danger)';
-        banner.style.color = '#f85149';
-      }
-      banner.innerHTML = `<div><strong>${isSuccess ? '✅ Success' : '❌ Validation Error'}:</strong> ${escapeHtml(message)}</div>` +
-        (details ? `<div style="margin-top: 4px; font-size: 11.5px; opacity: 0.9;">${details}</div>` : '');
-    }
-
-    async function validateConfigCandidate() {
-      const textarea = document.getElementById('config-editor-textarea');
-      if (!textarea) return;
-      const content = textarea.value;
-      try {
-        const res = await fetch('/admin/api/v1/config/validate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ content })
-        });
-        const data = await res.json();
-        if (data.valid) {
-          let summaryDetails = '';
-          if (data.summary) {
-            summaryDetails = `Apps: ${data.summary.apps_count} | Routes: ${data.summary.routes_count} | Upstreams: ${data.summary.named_upstreams_count} | Interceptors: ${data.summary.interceptors_count} | Dispatch: ${data.summary.broker_method} (${data.summary.broker_addr})`;
-          }
-          if (data.warnings && data.warnings.length > 0) {
-            summaryDetails += `<br><span style="color: var(--warning);">⚠️ ${escapeHtml(data.warnings.join(', '))}</span>`;
-          }
-          showConfigBanner(true, 'Configuration syntax & upstreams validated successfully.', summaryDetails);
-        } else {
-          showConfigBanner(false, 'Configuration failed validation.', data.errors ? data.errors.join('<br>') : 'Syntax error');
-        }
-      } catch (e) {
-        showConfigBanner(false, 'Validation request failed: ' + e.message);
-      }
-    }
-
-    async function saveAndHotReloadConfig() {
-      const textarea = document.getElementById('config-editor-textarea');
-      if (!textarea) return;
-      const content = textarea.value;
-      const token = document.getElementById('config-auth-token')?.value?.trim();
-      if (token && token !== getAdminToken()) {
-        setAdminToken(token, isTokenInLocalStorage());
-      }
-
-      const headers = getAuthHeaders({ 'Content-Type': 'application/json' });
-
-      try {
-        const res = await adminFetch('/admin/api/v1/config', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ content, reload: true })
-        });
-        const data = await res.json();
-        if (res.ok && data.success) {
-          showConfigBanner(true, `Revision #${data.version} saved and hot-reloaded into gateway runtime!`, `SHA: ${data.hash}`);
-          const verEl = document.getElementById('config-version');
-          if (verEl) verEl.innerText = '#' + data.version;
-          const hashEl = document.getElementById('config-hash');
-          if (hashEl) hashEl.innerText = data.hash ? data.hash.substring(0, 12) + '...' : '--';
-          originalConfigContent = content;
-          loadStatus();
-          loadRoutes();
-          loadSchema();
-        } else {
-          showConfigBanner(false, data.message || data.error || 'Failed to save configuration');
-        }
-      } catch (e) {
-        showConfigBanner(false, 'Save request failed: ' + e.message);
-      }
-    }
-
-    async function reloadConfigFromStore() {
-      const token = document.getElementById('config-auth-token')?.value?.trim();
-      if (token && token !== getAdminToken()) {
-        setAdminToken(token, isTokenInLocalStorage());
-      }
-      try {
-        const res = await adminFetch('/admin/api/v1/config/reload', {
-          method: 'POST',
-          headers: getAuthHeaders()
-        });
-        const data = await res.json();
-        if (res.ok && data.success) {
-          showConfigBanner(true, `Hot-reloaded revision #${data.version} from persistent store!`, `SHA: ${data.hash}`);
-          loadConfigData();
-          loadStatus();
-          loadRoutes();
-          loadSchema();
-        } else {
-          showConfigBanner(false, data.message || data.error || 'Reload failed');
-        }
-      } catch (e) {
-        showConfigBanner(false, 'Reload request failed: ' + e.message);
-      }
-    }
-
-    function copyConfigToClipboard() {
-      const textarea = document.getElementById('config-editor-textarea');
-      if (!textarea) return;
-      navigator.clipboard.writeText(textarea.value).then(() => {
-        showConfigBanner(true, 'Configuration copied to clipboard.');
-      }).catch(err => {
-        showConfigBanner(false, 'Failed to copy to clipboard: ' + err.message);
-      });
-    }
-
-    function openHelpModal(tab) {
-      const m = document.getElementById('help-modal');
-      if (!m) return;
-      m.style.display = 'flex';
-      if (tab) switchHelpTab(tab);
-    }
-
-    function closeHelpModal() {
-      const m = document.getElementById('help-modal');
-      if (m) m.style.display = 'none';
-    }
-
-    function toggleHelpModal() {
-      const m = document.getElementById('help-modal');
-      if (!m) return;
-      if (m.style.display === 'flex') closeHelpModal();
-      else openHelpModal();
-    }
-
-    function switchHelpTab(tab) {
-      const btnOverview = document.getElementById('help-tab-btn-overview');
-      const btnShortcuts = document.getElementById('help-tab-btn-shortcuts');
-      const paneOverview = document.getElementById('help-pane-overview');
-      const paneShortcuts = document.getElementById('help-pane-shortcuts');
-      if (tab === 'overview') {
-        if (btnOverview) btnOverview.classList.add('active');
-        if (btnShortcuts) btnShortcuts.classList.remove('active');
-        if (paneOverview) paneOverview.style.display = 'flex';
-        if (paneShortcuts) paneShortcuts.style.display = 'none';
-      } else {
-        if (btnOverview) btnOverview.classList.remove('active');
-        if (btnShortcuts) btnShortcuts.classList.add('active');
-        if (paneOverview) paneOverview.style.display = 'none';
-        if (paneShortcuts) paneShortcuts.style.display = 'grid';
-      }
-    }
-
-    // Compatibility aliases
-    function openShortcutsModal() { openHelpModal('shortcuts'); }
-    function closeShortcutsModal() { closeHelpModal(); }
-    function toggleShortcutsModal() { toggleHelpModal(); }
-
-    window.addEventListener('keydown', (e) => {
-      const activeEl = document.activeElement;
-      const isInput = activeEl && (
-        activeEl.tagName === 'INPUT' ||
-        activeEl.tagName === 'TEXTAREA' ||
-        activeEl.tagName === 'SELECT' ||
-        activeEl.isContentEditable
-      );
-
-      if (e.key === 'Escape') {
-        const adminSettingsModal = document.getElementById('admin-settings-modal');
-        const configModal = document.getElementById('config-modal');
-        const helpModal = document.getElementById('help-modal');
-        const workerLogsModal = document.getElementById('worker-logs-modal');
-        if (adminSettingsModal && adminSettingsModal.style.display === 'flex') {
-          closeAdminSettingsModal();
-          return;
-        }
-        if (configModal && configModal.style.display === 'flex') {
-          closeConfigModal();
-          return;
-        }
-        if (helpModal && helpModal.style.display === 'flex') {
-          closeHelpModal();
-          return;
-        }
-        if (workerLogsModal && workerLogsModal.style.display === 'flex') {
-          closeWorkerLogsModal();
-          return;
-        }
-        if (isInput) {
-          if (activeEl.id === 'matrix-search-input' && activeEl.value) {
-            activeEl.value = '';
-            onMatrixSearch('');
-          }
-          activeEl.blur();
-        }
-        return;
-      }
-
-      if (isInput || e.metaKey || e.ctrlKey || e.altKey) return;
-
-      if (e.key === '/' || e.key === 's') {
-        e.preventDefault();
-        const searchInput = document.getElementById('matrix-search-input');
-        if (searchInput) {
-          document.getElementById('section-matrix')?.scrollIntoView({ behavior: 'smooth' });
-          searchInput.focus();
-          searchInput.select();
-        }
-      } else if (e.key === '?') {
-        e.preventDefault();
-        toggleHelpModal();
-      } else if (e.key === 'a') {
-        e.preventDefault();
-        toggleAdminSettingsModal();
-      } else if (e.key === 'c') {
-        e.preventDefault();
-        toggleConfigModal();
-      } else if (e.key === 'r') {
-        e.preventDefault();
-        refreshAll();
-      } else if (e.key === 'p' || e.key === ' ') {
-        e.preventDefault();
-        toggleAutoRefresh();
-      } else if (e.key === 'C') {
-        e.preventDefault();
-        clearTraffic();
-      } else if (e.key === 't') {
-        e.preventDefault();
-        document.getElementById('section-traffic')?.scrollIntoView({ behavior: 'smooth' });
-      } else if (e.key === 'm') {
-        e.preventDefault();
-        document.getElementById('section-matrix')?.scrollIntoView({ behavior: 'smooth' });
-      } else if (e.key === 'e') {
-        e.preventDefault();
-        document.getElementById('section-eventsink')?.scrollIntoView({ behavior: 'smooth' });
-      }
-    });
-
-    window.addEventListener('beforeunload', (e) => {
-      if (isConfigDirty()) {
-        e.preventDefault();
-        e.returnValue = '';
-      }
-    });
-
-    async function refreshAll() {
-      if (!autoRefreshActive) return;
-      await Promise.all([loadStatus(), loadEventSink(), loadTraffic(), loadRoutes(), loadSchema(), loadIdemp()]);
-    }
-
-    let currentWorkerId = null;
-
-    async function openWorkerLogsModal(workerId) {
-      currentWorkerId = workerId;
-      document.getElementById('modal-worker-title').innerText = `Worker: ${workerId}`;
-      document.getElementById('modal-worker-subtitle').innerText = `Universal Consumer Telemetry (Direct API & Broker SWTP) for '${workerId}'`;
-      document.getElementById('worker-logs-modal').style.display = 'flex';
-      await refreshWorkerLogs();
-    }
-
-    function closeWorkerLogsModal() {
-      document.getElementById('worker-logs-modal').style.display = 'none';
-      currentWorkerId = null;
-    }
-
-    async function refreshWorkerLogs() {
-      if (!currentWorkerId) return;
-      const btn = document.getElementById('btn-refresh-worker-logs');
-      btn.innerText = 'Fetching...';
-      btn.disabled = true;
-
-      const bodyEl = document.getElementById('modal-worker-body');
-      const statusEl = document.getElementById('modal-worker-status');
-
-      try {
-        const resp = await fetch(`/admin/api/v1/workers/${encodeURIComponent(currentWorkerId)}/logs`);
-        const data = await resp.json();
-
-        if (!resp.ok || data.status === 'unavailable' || data.error) {
-          statusEl.className = 'pill pill-danger';
-          statusEl.innerText = 'OFFLINE / UNRESPONSIVE';
-          document.getElementById('worker-meta-uptime').innerText = '--';
-          document.getElementById('worker-meta-processed').innerText = '--';
-          document.getElementById('worker-meta-errors').innerText = '--';
-          document.getElementById('worker-meta-hlc').innerText = '--';
-
-          bodyEl.innerHTML = `
-            <div style="padding: 24px; text-align: center; color: #f87171; background: #2a1215; border: 1px solid #7f1d1d; border-radius: 8px; margin: 20px 0;">
-              <div style="font-weight: 600; font-size: 14px; margin-bottom: 8px;">Worker '${escapeHtml(currentWorkerId)}' is not responding</div>
-              <div style="font-size: 12px; color: #fca5a5; font-family: sans-serif; max-width: 600px; margin: 0 auto; line-height: 1.5;">
-                ${escapeHtml(data.error || 'Request-Reply timed out.')}
-                <div style="margin-top: 12px; color: #cbd5e1; font-size: 11px;">
-                  Ensure the worker process is running and subscribes to <code>spectra.workers.${escapeHtml(currentWorkerId)}.logs</code> under the Spectra Worker Telemetry Protocol (SWTP).
-                </div>
-              </div>
-            </div>
-          `;
-          return;
-        }
-
-        statusEl.className = 'pill pill-success';
-        statusEl.innerText = (data.status || 'ONLINE').toUpperCase();
-
-        const uptime = data.uptimeSeconds !== undefined ? `${Math.floor(data.uptimeSeconds / 60)}m ${data.uptimeSeconds % 60}s` : 'N/A';
-        document.getElementById('worker-meta-uptime').innerText = uptime;
-        document.getElementById('worker-meta-processed').innerText = data.processedEvents !== undefined ? data.processedEvents : '0';
-        document.getElementById('worker-meta-errors').innerText = data.totalErrors !== undefined ? data.totalErrors : '0';
-        document.getElementById('worker-meta-hlc').innerText = data.lastEventHlc || 'None';
-
-        if (!data.logs || data.logs.length === 0) {
-          bodyEl.innerHTML = '<div style="text-align: center; color: var(--text-muted); padding: 40px 0;">No log entries reported by worker yet.</div>';
-          return;
-        }
-
-        bodyEl.innerHTML = data.logs.map(entry => {
-          let lvlColor = '#38bdf8'; // INFO
-          if (entry.level === 'WARN') lvlColor = '#fbbf24';
-          if (entry.level === 'ERROR') lvlColor = '#f87171';
-
-          return `
-            <div style="display: flex; gap: 12px; padding: 4px 0; border-bottom: 1px solid #1e293b;">
-              <span style="color: #64748b; flex-shrink: 0;">${entry.timestamp ? entry.timestamp.slice(11, 23) : ''}</span>
-              <span style="color: ${lvlColor}; font-weight: 600; width: 55px; flex-shrink: 0;">[${entry.level || 'LOG'}]</span>
-              <span style="color: #e2e8f0; word-break: break-word;">${escapeHtml(entry.message || '')}</span>
-            </div>
-          `;
-        }).join('');
-
-      } catch (err) {
-        bodyEl.innerHTML = `<div style="color: #f87171; padding: 20px;">Failed to fetch worker logs: ${escapeHtml(err.message)}</div>`;
-      } finally {
-        btn.innerText = '🔄 Refresh';
-        btn.disabled = false;
-      }
-    }
-
-    // Initial load and periodic polling
-    updateAuthUIState();
-    refreshAll();
-    let pollingIntervalId = setInterval(refreshAll, 2000);
-  </script>
 
   <!-- Consumer Worker Logs Modal -->
   <div id="worker-logs-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:9999; justify-content:center; align-items:center; backdrop-filter:blur(3px);">
@@ -2088,6 +369,448 @@
     </div>
   </div>
 
+  <!-- Service Tokens Modal -->
+  <div id="tokens-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.8); z-index:9999; justify-content:center; align-items:center; backdrop-filter:blur(4px);" onclick="if(event.target===this) closeTokensModal()">
+    <div style="width: 880px; max-width: 95vw; max-height: 90vh; display: flex; flex-direction: column; background: #0d1117; border: 1px solid #30363d; border-radius: 10px; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.85); overflow: hidden; box-sizing: border-box;">
+      <!-- Header -->
+      <div style="padding: 14px 20px; border-bottom: 1px solid #30363d; display: flex; justify-content: space-between; align-items: center; background: #161b22;">
+        <div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span style="font-size: 18px;">🔑</span>
+            <h3 style="margin: 0; font-size: 16px; color: var(--text-bright);">Service Tokens &amp; Instant Revocation</h3>
+          </div>
+          <div style="font-size: 12px; color: var(--text-muted); margin-top: 3px;">
+            Cryptographic machine tokens for external schedulers, cron jobs, and downstream services with instant lock-free revocation.
+          </div>
+        </div>
+        <button class="btn btn-sm" onclick="closeTokensModal()" style="background:#21262d; color:#c9d1d9; font-weight: bold; padding: 4px 10px;">✕</button>
+      </div>
+
+      <!-- Navigation Tabs & Actions -->
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #30363d; padding: 0 20px; background: #0d1117;">
+        <div style="display: flex; gap: 4px;">
+          <button class="modal-tab-btn active" id="tokens-tab-btn-list" onclick="switchTokensTab('list')">Active Tokens (<span id="tokens-active-count">0</span>)</button>
+          <button class="modal-tab-btn" id="tokens-tab-btn-create" onclick="switchTokensTab('create')">+ Generate Token</button>
+        </div>
+        <button class="btn btn-sm" onclick="loadTokensList()" style="font-size: 11px; padding: 3px 8px;" title="Refresh tokens from gateway">↻ Refresh</button>
+      </div>
+
+      <!-- Tab Pane: Token List -->
+      <div id="tokens-pane-list" style="padding: 16px 20px; overflow-y: auto; flex: 1; min-height: 280px; max-height: 60vh;">
+        <!-- Filter bar -->
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 12px;">
+          <input type="text" id="tokens-search-input" class="filter-input" placeholder="Search tokens by name, ID, or operation..." style="width: 100%; font-size: 12px; padding: 6px 10px;" oninput="filterTokensList(this.value)">
+        </div>
+
+        <!-- Tokens Table -->
+        <div style="border: 1px solid #30363d; border-radius: 6px; overflow: hidden; background: #161b22;">
+          <table style="width: 100%; border-collapse: collapse; font-size: 12.5px; text-align: left;">
+            <thead>
+              <tr style="border-bottom: 1px solid #30363d; background: #0d1117; color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em;">
+                <th style="padding: 10px 14px;">Token Name / ID</th>
+                <th style="padding: 10px 14px;">App Scope</th>
+                <th style="padding: 10px 14px;">Secret Prefix</th>
+                <th style="padding: 10px 14px;">Scope (Allowed Operations)</th>
+                <th style="padding: 10px 14px;">Status</th>
+                <th style="padding: 10px 14px;">Created</th>
+                <th style="padding: 10px 14px; text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="tokens-table-body">
+              <tr>
+                <td colspan="7" style="padding: 30px; text-align: center; color: var(--text-muted);">
+                  Loading service tokens...
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Tab Pane: Create Token -->
+      <div id="tokens-pane-create" style="padding: 20px; overflow-y: auto; flex: 1; display: none; flex-direction: column; gap: 16px;">
+        <!-- Newly Created Token Alert (Hidden by default) -->
+        <div id="token-created-banner" style="display: none; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 8px; padding: 16px; margin-bottom: 8px;">
+          <div style="display: flex; align-items: center; gap: 8px; color: #10b981; font-weight: 700; font-size: 14px;">
+            <span>✅</span> <span>Service Token Created Successfully</span>
+          </div>
+          <p style="margin: 8px 0; font-size: 12px; color: var(--text);">
+            Copy the secret below now. <strong>For security, it is stored as a SHA-256 hash and will NEVER be shown again in plaintext:</strong>
+          </p>
+          <div style="display: flex; gap: 8px; align-items: center; margin: 10px 0;">
+            <input type="text" id="created-token-secret" readonly class="filter-input" style="flex: 1; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px; font-weight: 600; color: #00F0FF; background: #0b1120; border-color: #00F0FF;" value="">
+            <button class="btn btn-sm" onclick="copyCreatedTokenSecret()" id="btn-copy-secret" style="background: #00F0FF; color: #000; font-weight: 700; padding: 6px 14px;">📋 Copy Secret</button>
+          </div>
+          <div style="display: flex; justify-content: flex-end;">
+            <button class="btn btn-sm" onclick="dismissCreatedTokenBanner()" style="font-size: 11px; padding: 4px 10px;">Done &amp; View All Tokens</button>
+          </div>
+        </div>
+
+        <form id="form-create-token" onsubmit="handleCreateTokenSubmit(event)" style="display: flex; flex-direction: column; gap: 16px;">
+          <div>
+            <label style="display: block; font-weight: 600; color: var(--text-bright); margin-bottom: 6px;">
+              Token Friendly Name <span style="color: var(--danger);">*</span>
+            </label>
+            <input type="text" id="create-token-name" required class="filter-input" placeholder="e.g. nightly-billing-cron, stripe-reconcile, dkron-scheduler" style="width: 100%; font-size: 13px; padding: 8px 12px;">
+            <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 4px;">Identifies the worker or cron appliance in audit logs and telemetry traces.</div>
+          </div>
+
+          <div>
+            <label style="display: block; font-weight: 600; color: var(--text-bright); margin-bottom: 6px;">
+              Application Scope
+            </label>
+            <select id="create-token-app" class="filter-input" onchange="onTokenAppScopeChange(this.value)" style="width: 100%; font-size: 13px; padding: 8px 12px; background: #0d1117; color: var(--text);">
+              <option value="">🏢 All Applications (*)</option>
+            </select>
+            <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 4px;">Scopes the token to a single application. Enforced at edge gateway and filters available mutations below.</div>
+          </div>
+
+          <div>
+            <label style="display: block; font-weight: 600; color: var(--text-bright); margin-bottom: 6px;">
+              Operation Allowlist Scope
+            </label>
+            <div style="display: flex; gap: 16px; margin-bottom: 10px; font-size: 13px;">
+              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                <input type="radio" name="token-scope-mode" value="wildcard" id="scope-mode-wildcard" checked onchange="toggleTokenScopeSelector(false)">
+                <span><strong>Full Access (*)</strong> - Authorized for all GraphQL operations</span>
+              </label>
+              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                <input type="radio" name="token-scope-mode" value="scoped" id="scope-mode-scoped" onchange="toggleTokenScopeSelector(true)">
+                <span><strong>Scoped Mutations</strong> - Restrict strictly to selected operations</span>
+              </label>
+            </div>
+
+            <!-- Scoped Operations Selector -->
+            <div id="token-scoped-operations-container" style="display: none; border: 1px solid #30363d; border-radius: 6px; padding: 12px; background: #161b22; max-height: 200px; overflow-y: auto;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <span style="font-size: 12px; color: var(--text-muted);">Select allowed mutations:</span>
+                <div style="display: flex; gap: 8px;">
+                  <button type="button" class="btn btn-sm" onclick="selectAllTokenOps(true)" style="font-size: 11px; padding: 2px 6px;">Select All</button>
+                  <button type="button" class="btn btn-sm" onclick="selectAllTokenOps(false)" style="font-size: 11px; padding: 2px 6px;">Clear</button>
+                </div>
+              </div>
+              <div id="token-ops-checkbox-list" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; font-size: 12px;">
+                <!-- Populated dynamically from schema -->
+              </div>
+            </div>
+          </div>
+
+          <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; border-top: 1px solid #30363d; padding-top: 14px;">
+            <button type="button" class="btn" onclick="switchTokensTab('list')">Cancel</button>
+            <button type="submit" id="btn-submit-create-token" class="btn btn-primary" style="padding: 8px 18px; font-weight: 600; display: flex; align-items: center; gap: 6px;">
+              🔑 Generate Cryptographic Token
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Footer / Note -->
+      <div style="padding: 10px 20px; background: #161b22; border-top: 1px solid #30363d; font-size: 11.5px; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center;">
+        <div><span>🔒 Hot-path verified via lock-free ArcSwap and constant-time SHA-256 comparison (&lt; 50ns)</span></div>
+        <div>Press <kbd>Esc</kbd> to dismiss</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scheduled Jobs & Companion Runner Modal -->
+  <div id="schedules-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.8); z-index:9999; justify-content:center; align-items:center; backdrop-filter:blur(4px);" onclick="if(event.target===this) closeSchedulesModal()">
+    <div style="width: 960px; max-width: 95vw; max-height: 90vh; display: flex; flex-direction: column; background: #0d1117; border: 1px solid #30363d; border-radius: 10px; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.85); overflow: hidden; box-sizing: border-box;">
+      <!-- Header -->
+      <div style="padding: 14px 20px; border-bottom: 1px solid #30363d; display: flex; justify-content: space-between; align-items: center; background: #161b22;">
+        <div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span style="font-size: 18px;">⏱️</span>
+            <h3 style="margin: 0; font-size: 16px; color: var(--text-bright);">Scheduled Jobs &amp; Companion Runner</h3>
+          </div>
+          <div style="font-size: 12px; color: var(--text-muted); margin-top: 3px;">
+            Recurring GraphQL mutation schedules, execution telemetry, and external runner status.
+          </div>
+        </div>
+        <button class="btn btn-sm" onclick="closeSchedulesModal()" style="background:#21262d; color:#c9d1d9; font-weight: bold; padding: 4px 10px;">✕</button>
+      </div>
+
+      <!-- Runner Status Banner -->
+      <div id="scheduler-status-banner" style="padding: 12px 20px; border-bottom: 1px solid #30363d; background: #0d1117; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+        <div style="display: flex; align-items: center; gap: 10px; font-size: 13px;">
+          <span style="color: var(--text-muted); font-weight: 500;">Companion Runner:</span>
+          <span id="scheduler-status-pill" class="pill" style="background: rgba(100, 116, 139, 0.15); color: #94a3b8; border: 1px solid rgba(100, 116, 139, 0.3);">Checking...</span>
+          <span id="scheduler-target-info" style="font-size: 12px; color: var(--text-muted); font-family: ui-monospace, monospace;">Target: —</span>
+        </div>
+        <div style="display: flex; gap: 8px; align-items: center;">
+          <button class="btn btn-sm" onclick="openScheduleModal()" style="background: rgba(168, 85, 247, 0.15); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.4); font-weight: 600; padding: 4px 10px;">
+            ⏱️ + New Schedule
+          </button>
+          <button class="btn btn-sm" onclick="loadSchedulesData()" style="font-size: 11px; padding: 4px 10px;" title="Refresh jobs from scheduler">↻ Refresh</button>
+        </div>
+      </div>
+
+      <!-- Body / Jobs Table -->
+      <div style="padding: 16px 20px; overflow-y: auto; flex: 1; min-height: 280px; max-height: 60vh;">
+        <!-- Filter bar -->
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 12px;">
+          <input type="text" id="schedules-search-input" class="filter-input" placeholder="Search scheduled jobs by name, schedule, or target..." style="width: 100%; font-size: 12px; padding: 6px 10px;" oninput="filterSchedulesList(this.value)">
+        </div>
+
+        <!-- Schedules Table -->
+        <div style="border: 1px solid #30363d; border-radius: 6px; overflow: hidden; background: #161b22;">
+          <table style="width: 100%; border-collapse: collapse; font-size: 12.5px; text-align: left;">
+            <thead>
+              <tr style="border-bottom: 1px solid #30363d; background: #0d1117; color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em;">
+                <th style="padding: 10px 14px;">Job Name</th>
+                <th style="padding: 10px 14px;">Schedule (Cron)</th>
+                <th style="padding: 10px 14px;">Target URL</th>
+                <th style="padding: 10px 14px;">Next Run</th>
+                <th style="padding: 10px 14px;">Executions</th>
+                <th style="padding: 10px 14px;">Status</th>
+                <th style="padding: 10px 14px; text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="schedules-table-body">
+              <tr>
+                <td colspan="7" style="padding: 30px; text-align: center; color: var(--text-muted);">
+                  Loading scheduled jobs...
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Contextual Practice Footer Callout -->
+      <div style="padding: 10px 20px; background: #161b22; border-top: 1px solid #30363d; font-size: 11.5px; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+        <div><span>💡 <strong>Recommended Practice:</strong> Use <em>Stateful Watermark</em> triggers (empty payload) or <em>Relative Windows</em> (e.g. <code>lookback_days: 30</code>). External schedulers do not execute bash subshells (<code>$(date)</code>).</span></div>
+        <div style="font-family: ui-monospace, monospace; font-size: 11px; color: var(--text-muted);">Shortcut: <kbd>j</kbd></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Interactive Mutation Builder & Scheduler Modal -->
+  <div id="mutation-schedule-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.85); z-index:99999; justify-content:center; align-items:center; backdrop-filter:blur(4px);" onclick="if(event.target===this) closeScheduleModal()">
+    <div style="width: 960px; max-width: 96vw; max-height: 92vh; display: flex; flex-direction: column; background: #0d1117; border: 1px solid #30363d; border-radius: 10px; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.9); overflow: hidden; box-sizing: border-box;">
+      <!-- Header -->
+      <div style="padding: 14px 20px; border-bottom: 1px solid #30363d; display: flex; justify-content: space-between; align-items: center; background: #161b22;">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <span style="font-size: 18px;">⏱️</span>
+          <div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <h3 style="margin: 0; font-size: 16px; color: var(--text-bright);">Scheduled Mutation Builder</h3>
+              <span id="builder-op-badge" class="pill" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8; font-weight: 700; font-size: 12px;">recordVote</span>
+              <span id="builder-mode-badge" class="pill pill-mode-b">🚀 Async (Mode B)</span>
+            </div>
+            <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">
+              Construct resilient, copy-paste ready cURL / Crontab commands or register directly with Dkron.
+            </div>
+          </div>
+        </div>
+        <button class="btn btn-sm" onclick="closeScheduleModal()" style="background:#21262d; color:#c9d1d9; font-weight: bold; padding: 4px 10px;">✕</button>
+      </div>
+
+      <!-- Wizard Navigation Steps -->
+      <div class="wizard-steps">
+        <button type="button" class="wizard-step-btn active" id="builder-step-btn-1" onclick="goToBuilderStep(1)">
+          <span class="step-num">1</span>
+          <span class="step-label">Target &amp; Payload</span>
+        </button>
+        <button type="button" class="wizard-step-btn" id="builder-step-btn-2" onclick="goToBuilderStep(2)">
+          <span class="step-num">2</span>
+          <span class="step-label">Service Token</span>
+        </button>
+        <button type="button" class="wizard-step-btn" id="builder-step-btn-3" onclick="goToBuilderStep(3)">
+          <span class="step-num">3</span>
+          <span class="step-label">Schedule &amp; Frequency</span>
+        </button>
+      </div>
+
+      <!-- Scrollable Content Body -->
+      <div style="padding: 16px 20px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 14px; font-size: 13px;">
+
+        <!-- Equal-Height Panes Wrapper -->
+        <div id="builder-panes-wrapper" class="builder-panes-wrapper">
+
+          <!-- Step 1: Target Ingress URL, Mutation Operation & Payload -->
+          <div id="builder-pane-step-1" class="builder-step-pane" style="display: flex;">
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
+              <div>
+                <label style="display: block; font-weight: 600; color: var(--text-bright); margin-bottom: 4px; font-size: 12px;">
+                  Target Ingress URL
+                </label>
+                <input type="text" id="builder-target-url" class="filter-input" placeholder="http://localhost:8000/graphql" style="width: 100%; font-family: ui-monospace, monospace; font-size: 12px; padding: 6px 10px; box-sizing: border-box;" oninput="updateBuilderPreviews()">
+                <div style="font-size: 11px; color: var(--text-muted); margin-top: 3px;">The gateway endpoint that external schedulers or curl will execute against.</div>
+              </div>
+
+              <div>
+                <label style="display: block; font-weight: 600; color: var(--text-bright); margin-bottom: 4px; font-size: 12px;">
+                  Target Mutation Operation
+                </label>
+                <select id="builder-op-select" class="app-select-dropdown" style="width: 100%; font-size: 13px; padding: 6px 10px;" onchange="onBuilderOpChange(this.value)">
+                  <!-- Dynamically populated -->
+                </select>
+                <div style="font-size: 11px; color: var(--text-muted); margin-top: 3px;">Operation name mapped to active gateway dispatch rules.</div>
+              </div>
+            </div>
+
+            <!-- Compact Payload Templates Bar -->
+            <div style="display: flex; justify-content: space-between; align-items: center; background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 6px 12px;">
+              <span style="font-size: 12px; font-weight: 600; color: var(--text-muted);">Payload Templates:</span>
+              <div style="display: flex; gap: 6px;">
+                <button type="button" id="btn-preset-watermark" class="btn btn-sm btn-active" onclick="setBuilderPreset('watermark')" style="font-size: 11px; padding: 2px 8px;">💧 Stateful Watermark</button>
+                <button type="button" id="btn-preset-relative" class="btn btn-sm" onclick="setBuilderPreset('relative')" style="font-size: 11px; padding: 2px 8px;">📅 Relative Window</button>
+                <button type="button" id="btn-preset-custom" class="btn btn-sm" onclick="setBuilderPreset('custom')" style="font-size: 11px; padding: 2px 8px;">⚙️ Custom Input</button>
+              </div>
+            </div>
+
+            <!-- Query & Variables 2-Column Grid -->
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
+              <div>
+                <label style="display: block; font-weight: 600; color: var(--text-bright); margin-bottom: 4px; font-size: 12px;">
+                  GraphQL Mutation Query
+                </label>
+                <textarea id="builder-query-textarea" rows="5" class="filter-input" style="width: 100%; height: 100px; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; resize: none; box-sizing: border-box;" oninput="updateBuilderPreviews()"></textarea>
+              </div>
+
+              <div>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                  <label style="font-weight: 600; color: var(--text-bright); font-size: 12px;">GraphQL Variables (JSON)</label>
+                  <span id="builder-vars-status" style="font-size: 11px; color: #10b981;">✓ Valid JSON</span>
+                </div>
+                <textarea id="builder-vars-textarea" rows="5" class="filter-input" style="width: 100%; height: 100px; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; resize: none; box-sizing: border-box;" oninput="updateBuilderPreviews()">{}</textarea>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 2: Service Token Selection & Secret -->
+          <div id="builder-pane-step-2" class="builder-step-pane" style="display: none;">
+            <div>
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                <label style="font-weight: 600; color: var(--text-bright); font-size: 12.5px;">Select Service Token</label>
+                <button type="button" class="btn btn-sm" onclick="openNewTokenFromBuilder()" style="font-size: 11px; padding: 3px 10px; background: #00F0FF; color: #000; font-weight: 700;">+ Generate New Token</button>
+              </div>
+              <select id="builder-token-select" class="app-select-dropdown" style="width: 100%; font-size: 12.5px; padding: 8px 10px;" onchange="onBuilderTokenSelectChange(this.value)">
+                <option value="">Anonymous / No Token</option>
+              </select>
+              <div id="builder-token-compatibility-info" style="font-size: 11.5px; color: var(--text-muted); margin-top: 5px;"></div>
+            </div>
+
+            <div id="builder-secret-container" style="border: 1px solid #30363d; border-radius: 6px; padding: 12px; background: #161b22; display: none;">
+              <label style="display: block; font-weight: 600; color: var(--text-bright); margin-bottom: 4px; font-size: 12px;">
+                Token Secret (Bearer)
+              </label>
+              <input type="text" id="builder-token-secret" class="filter-input" placeholder="st_0192... (paste secret to embed into cURL / Dkron)" style="width: 100%; font-family: ui-monospace, monospace; font-size: 12px; padding: 7px 10px; box-sizing: border-box;" oninput="updateBuilderPreviews()">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px;">
+                <label style="display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-muted); cursor: pointer;">
+                  <input type="checkbox" id="builder-remember-secret" checked onchange="onRememberSecretChange(this.checked)"> Remember in browser LocalStorage
+                </label>
+                <span style="font-size: 11px; color: var(--text-muted);">Injected as Bearer token into cURL commands</span>
+              </div>
+            </div>
+
+            <div id="builder-anonymous-info" style="border: 1px solid #30363d; border-radius: 6px; padding: 12px 14px; background: rgba(56, 189, 248, 0.04); font-size: 12px; color: var(--text-muted); line-height: 1.5;">
+              ℹ️ <strong>Anonymous Access Mode:</strong> No Authorization header will be sent. Schedulers or curl will execute unauthenticated. If the gateway enforces RBAC, ensure this operation is unlisted or permitted.
+            </div>
+          </div>
+
+          <!-- Step 3: Schedule Frequency / Crontab -->
+          <div id="builder-pane-step-3" class="builder-step-pane" style="display: none;">
+            <div>
+              <label style="display: block; font-weight: 600; color: var(--text-bright); margin-bottom: 6px; font-size: 12.5px;">
+                Schedule Frequency (Crontab Expression)
+              </label>
+              <div style="display: grid; grid-template-columns: 180px 1fr; gap: 10px;">
+                <select id="builder-cron-preset-select" class="app-select-dropdown" style="font-size: 12.5px; padding: 8px 10px;" onchange="onBuilderCronPresetChange(this.value)">
+                  <option value="0 21 * * *">Nightly @ 9 PM UTC</option>
+                  <option value="0 0 * * *">Daily @ Midnight UTC</option>
+                  <option value="0 * * * *">Hourly (:00)</option>
+                  <option value="*/15 * * * *">Every 15 mins</option>
+                  <option value="*/5 * * * *">Every 5 mins</option>
+                  <option value="custom">Custom Expression...</option>
+                </select>
+                <input type="text" id="builder-cron-input" class="filter-input" value="0 21 * * *" style="font-family: ui-monospace, monospace; font-size: 13px; padding: 7px 12px; box-sizing: border-box;" oninput="updateBuilderJobName(); updateBuilderPreviews()">
+              </div>
+              <div id="builder-cron-desc" style="font-size: 12px; color: #38bdf8; margin-top: 6px; font-weight: 500;">At 21:00 UTC (9:00 PM) every day</div>
+            </div>
+            <div style="padding: 10px 14px; background: rgba(56, 189, 248, 0.05); border: 1px solid rgba(56, 189, 248, 0.2); border-radius: 6px; font-size: 11.5px; color: var(--text-muted); line-height: 1.5;">
+              ℹ️ All cron expressions are interpreted in <strong>UTC timezone</strong>. Schedulers trigger the target ingress endpoint over standard HTTP POST.
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+              <span style="font-size: 11.5px; color: var(--text-muted); font-weight: 600;">Quick Presets:</span>
+              <button type="button" class="btn btn-sm" onclick="setBuilderCronExpr('0 21 * * *')" style="font-size: 11px; padding: 2px 8px;">Nightly (9 PM UTC)</button>
+              <button type="button" class="btn btn-sm" onclick="setBuilderCronExpr('0 * * * *')" style="font-size: 11px; padding: 2px 8px;">Hourly</button>
+              <button type="button" class="btn btn-sm" onclick="setBuilderCronExpr('*/15 * * * *')" style="font-size: 11px; padding: 2px 8px;">Every 15m</button>
+              <button type="button" class="btn btn-sm" onclick="setBuilderCronExpr('0 0 * * 0')" style="font-size: 11px; padding: 2px 8px;">Weekly (Sun)</button>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Universal Executable Previews Card (Persistent Across All Steps) -->
+        <div id="builder-cmd-preview-card" style="border: 1px solid #30363d; border-radius: 8px; background: #161b22; overflow: hidden; margin-top: 4px;">
+          <div style="padding: 8px 14px; background: #0d1117; border-bottom: 1px solid #30363d; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+            <div style="display: flex; gap: 6px; align-items: center;">
+              <span style="font-weight: 700; color: var(--text-bright); font-size: 12px;">📋 Command Previews:</span>
+              <button type="button" id="builder-tab-curl-single" class="modal-tab-btn active" style="font-size: 11px; padding: 4px 10px;" onclick="setCmdFormat('curl-single')">cURL (Single-line)</button>
+              <button type="button" id="builder-tab-curl-multi" class="modal-tab-btn" style="font-size: 11px; padding: 4px 10px;" onclick="setCmdFormat('curl-multi')">cURL (Multi-line)</button>
+              <button type="button" id="builder-tab-crontab" class="modal-tab-btn" style="font-size: 11px; padding: 4px 10px;" onclick="setCmdFormat('crontab')">Crontab Line</button>
+            </div>
+            <button type="button" id="btn-builder-copy-cmd" class="btn btn-sm" onclick="copyGeneratedCommand()" style="background: #00F0FF; color: #000; font-weight: 700; padding: 4px 12px; font-size: 11px;">
+              📋 Copy Command
+            </button>
+          </div>
+          <div style="padding: 12px 16px;">
+            <pre id="builder-cmd-preview" style="margin: 0; padding: 10px; background: #0b1120; border: 1px solid #21262d; border-radius: 6px; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 11.5px; color: #00F0FF; white-space: pre-wrap; word-break: break-all; height: 82px; min-height: 82px; max-height: 82px; box-sizing: border-box; overflow-y: auto;">curl -s -X POST "http://localhost:8000/graphql" -H "Content-Type: application/json" -d '{"query":"..."}'</pre>
+            <div style="font-size: 11px; color: var(--text-muted); margin-top: 8px;">
+              💡 <strong>Deployment Tip:</strong> For Railway, paste the single-line cURL into <em>Railway Cron</em>. For Linux servers, run <code>crontab -e</code> and append the Crontab line.
+            </div>
+          </div>
+        </div>
+
+
+        <!-- Test Execution Output Box (Collapsible/Dynamic) -->
+        <div id="builder-test-result" style="display: none; border: 1px solid #30363d; border-radius: 8px; background: #161b22; overflow: hidden;">
+          <div style="padding: 8px 14px; background: #0d1117; border-bottom: 1px solid #30363d; display: flex; justify-content: space-between; align-items: center;">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span style="font-size: 13px;">🚀</span>
+              <span style="font-weight: 700; font-size: 12px; color: var(--text-bright);">Real-Time Gateway Execution Result</span>
+              <span id="builder-test-status-pill" class="pill" style="font-size: 11px;">HTTP 200 OK</span>
+              <span id="builder-test-receipt-id" class="pill pill-mode-b" style="display: none; font-size: 11px;">UUIDv7 Receipt</span>
+            </div>
+            <span id="builder-test-latency" style="font-size: 11.5px; color: var(--text-muted); font-family: ui-monospace, monospace;">-- ms</span>
+          </div>
+          <div style="padding: 12px 14px;">
+            <pre id="builder-test-output-body" style="margin: 0; padding: 10px; background: #0b1120; border: 1px solid #21262d; border-radius: 6px; font-family: ui-monospace, monospace; font-size: 11.5px; color: var(--text); max-height: 150px; overflow-y: auto; white-space: pre-wrap; word-break: break-all;"></pre>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Footer Actions -->
+      <div style="padding: 12px 20px; background: #161b22; border-top: 1px solid #30363d; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <button type="button" id="btn-builder-test-run" class="btn" onclick="testRunAdHocMutation()" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); font-weight: 600; padding: 7px 14px; display: flex; align-items: center; gap: 6px;">
+            🚀 Test Run Now
+          </button>
+          <button type="button" id="btn-builder-prev-step" class="btn" onclick="navBuilderStep(-1)" style="display: none; padding: 7px 12px;">
+            ◀ Back
+          </button>
+          <button type="button" id="btn-builder-next-step" class="btn" onclick="navBuilderStep(1)" style="padding: 7px 14px; background: #21262d; color: var(--text-bright); font-weight: 600;">
+            Next Step ▶
+          </button>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <!-- Dkron Job Name placed right next to Schedule with Dkron button -->
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <span style="font-size: 11.5px; color: var(--text-muted); white-space: nowrap;">Job Name:</span>
+            <input type="text" id="builder-job-name" class="filter-input" placeholder="spectra-job-name" style="width: 170px; font-family: ui-monospace, monospace; font-size: 12px; padding: 6px 8px; box-sizing: border-box;">
+          </div>
+          <button type="button" id="btn-schedule-dkron-submit" class="btn btn-primary" onclick="submitScheduleToDkron()" style="padding: 7px 16px; font-weight: 600; display: flex; align-items: center; gap: 6px;">
+            ⏱️ Schedule with Dkron
+          </button>
+          <button type="button" class="btn" onclick="closeScheduleModal()" style="padding: 7px 12px;">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Admin UI Settings & Authentication Modal -->
   <div id="admin-settings-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.8); z-index:9999; justify-content:center; align-items:center; backdrop-filter:blur(4px);" onclick="if(event.target===this) closeAdminSettingsModal()">
     <div style="width: 580px; max-width: 94vw; display: flex; flex-direction: column; background: #0d1117; border: 1px solid #30363d; border-radius: 10px; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.85); overflow: hidden; box-sizing: border-box;">
@@ -2124,7 +847,7 @@
               <input type="password" id="admin-token-input" class="filter-input" placeholder="Paste your SPECTRA_ADMIN_TOKEN here..." style="width: 100%; padding-right: 36px; font-family: ui-monospace, monospace; font-size: 13px;" oninput="onAdminTokenInputChanged()">
               <button type="button" onclick="toggleTokenVisibility()" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: none; border: none; cursor: pointer; color: var(--text-muted); font-size: 14px;" title="Show/Hide Token" id="btn-toggle-token-vis">👁️</button>
             </div>
-            <button class="btn btn-sm" onclick="testAdminToken()" id="btn-test-token" title="Verify token with gateway">⚡ Test</button>
+            <button class="btn btn-sm" onclick="testAdminToken()" id="btn-test-token" title="Verify token with gateway">🧪 Test</button>
           </div>
           <div id="token-test-result" style="display: none; margin-top: 8px; font-size: 12px; padding: 6px 10px; border-radius: 4px;"></div>
         </div>
@@ -2206,7 +929,7 @@
             </div>
           </div>
           <div style="background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 12px;">
-            <div style="font-weight: 700; color: var(--primary); margin-bottom: 4px;">⚡ Mode B (Async Edge / Writes)</div>
+            <div style="font-weight: 700; color: var(--primary); margin-bottom: 4px;">🚀 Mode B (Async Edge / Writes)</div>
             <div style="font-size: 12px; color: var(--text-muted);">
               Terminates GraphQL mutations at the gateway edge: generates monotonic UUIDv7 Command IDs + HLC timestamps, dispatches raw payloads into append-only event sinks, and returns HTTP 200 ACCEPTED in &lt;1ms.
             </div>
@@ -2250,6 +973,8 @@
         </div>
         <div>
           <div style="font-weight: 700; color: var(--text-muted); font-size: 11px; text-transform: uppercase; margin-bottom: 10px;">Actions &amp; Controls</div>
+          <div style="display: flex; justify-content: space-between; margin-bottom: 9px;"><span style="color: var(--text-bright);">Service Tokens &amp; Revocation</span> <kbd>k</kbd></div>
+          <div style="display: flex; justify-content: space-between; margin-bottom: 9px;"><span style="color: var(--text-bright);">Scheduled Jobs &amp; Dkron</span> <kbd>j</kbd></div>
           <div style="display: flex; justify-content: space-between; margin-bottom: 9px;"><span style="color: var(--text-bright);">Admin Auth &amp; Settings</span> <kbd>a</kbd></div>
           <div style="display: flex; justify-content: space-between; margin-bottom: 9px;"><span style="color: var(--text-bright);">Open Config Editor</span> <kbd>c</kbd></div>
           <div style="display: flex; justify-content: space-between; margin-bottom: 9px;"><span style="color: var(--text-bright);">Refresh All Data</span> <kbd>r</kbd></div>
@@ -2268,5 +993,4 @@
   </div>
 
   <div id="toast-notification" style="display: none; position: fixed; bottom: 24px; right: 24px; z-index: 99999; padding: 10px 18px; border-radius: 6px; font-size: 13px; font-weight: 500; box-shadow: 0 8px 24px rgba(0,0,0,0.6); transition: opacity 0.3s ease; pointer-events: none;"></div>
-</body>
-</html>
+
