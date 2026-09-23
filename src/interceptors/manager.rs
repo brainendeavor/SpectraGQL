@@ -13,7 +13,7 @@ use crate::interceptors::evaluators::wasm::{
 };
 use crate::interceptors::request::{
     DeployAuthInterceptor, GraphQLSyntaxInterceptor, HeaderValidationInterceptor,
-    RequestInterceptor, RequestInterceptorPipeline,
+    RequestInterceptor, RequestInterceptorPipeline, ServiceTokenInterceptor,
 };
 use crate::interceptors::response::{
     ResponseInterceptor, ResponseInterceptorPipeline, SensitiveDataResponseInterceptor,
@@ -78,6 +78,15 @@ impl InterceptorManager {
     /// Initializes and validates all interceptors from `SpectraConfig`.
     /// Fails fast if a CEL expression is invalid or if WASM plugins cannot be loaded.
     pub fn from_config(config: &SpectraConfig) -> Result<Self> {
+        let registry = Arc::new(crate::core::service_tokens::ServiceTokenRegistry::from_config(&config.service_tokens));
+        Self::from_config_with_tokens(config, registry)
+    }
+
+    /// Initializes and validates all interceptors from `SpectraConfig` using a shared `ServiceTokenRegistry`.
+    pub fn from_config_with_tokens(
+        config: &SpectraConfig,
+        service_tokens: Arc<crate::core::service_tokens::ServiceTokenRegistry>,
+    ) -> Result<Self> {
         let has_wasm = config
             .interceptors
             .values()
@@ -206,6 +215,9 @@ impl InterceptorManager {
                                 .or_else(|| std::env::var("SPECTRAGQL_DEPLOY_TOKEN").ok());
                             request_interceptors.insert(name.clone(), Arc::new(DeployAuthInterceptor::new(token)));
                         }
+                        (InterceptorStage::Request, "service_tokens" | "service_token") => {
+                            request_interceptors.insert(name.clone(), Arc::new(ServiceTokenInterceptor::new(service_tokens.clone())));
+                        }
                         (InterceptorStage::Response, "sensitive_data") => {
                             response_interceptors.insert(name.clone(), Arc::new(SensitiveDataResponseInterceptor::new()));
                         }
@@ -220,7 +232,8 @@ impl InterceptorManager {
                     }
                 }
                 InterceptorType::Rbac | InterceptorType::Auth => {
-                    let mut rbac = RbacRequestInterceptor::new();
+                    let mut rbac = RbacRequestInterceptor::new()
+                        .with_service_tokens(service_tokens.clone());
 
                     // Configure token verification provider
                     if let Some(ref jwks) = ic.jwks_url {

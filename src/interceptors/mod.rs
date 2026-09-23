@@ -20,7 +20,7 @@ pub use evaluators::{
 };
 pub use request::{
     DeployAuthInterceptor, GraphQLSyntaxInterceptor, HeaderValidationInterceptor,
-    RequestInterceptor, RequestInterceptorPipeline,
+    RequestInterceptor, RequestInterceptorPipeline, ServiceTokenInterceptor,
 };
 pub use response::{
     ResponseInterceptor, ResponseInterceptorPipeline, SensitiveDataResponseInterceptor,

@@ -1005,6 +1005,7 @@ impl ProxyHttp for CompositeServiceProxy {
                         ctx.proxy_context.request_id,
                         ctx.proxy_context.hlc,
                     );
+                    interceptor_ctx.metadata.insert("app_id".to_string(), ctx.proxy_context.app_id.clone());
                     if let Some(g) = &request_info.gql {
                         interceptor_ctx.operation_name = g.operation_name.clone();
                         interceptor_ctx.operation_type = Some(g.operation_type.clone());

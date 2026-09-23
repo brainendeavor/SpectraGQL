@@ -167,6 +167,14 @@ pub fn build_composite_service(spectra_configuration: &SpectraConfig) -> Result<
     let traffic_recorder = Arc::new(crate::admin::TrafficRecorder::new(250));
     let worker_registry = Arc::new(crate::admin::WorkerRegistry::default());
 
+    let service_token_registry = Arc::new(crate::core::service_tokens::ServiceTokenRegistry::from_config(&effective_cfg.service_tokens));
+
+    let scheduler_client = if effective_cfg.scheduler.enabled {
+        Some(Arc::new(crate::admin::scheduler::SchedulerClient::new(effective_cfg.scheduler.clone())))
+    } else {
+        None
+    };
+
     let admin_engine = crate::admin::AdminEngine::new(
         effective_cfg.admin.clone(),
         &effective_cfg,
@@ -176,9 +184,11 @@ pub fn build_composite_service(spectra_configuration: &SpectraConfig) -> Result<
         worker_registry,
     )
     .with_dynamic_state(dynamic_state.clone())
-    .with_config_store(config_store.clone());
+    .with_config_store(config_store.clone())
+    .with_service_tokens(service_token_registry.clone())
+    .with_scheduler(scheduler_client);
 
-    let interceptor_manager = InterceptorManager::from_config(&effective_cfg)?;
+    let interceptor_manager = InterceptorManager::from_config_with_tokens(&effective_cfg, service_token_registry)?;
 
     let mut composite_service = CompositeService::new()
         .with_routing_with_targets(

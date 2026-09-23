@@ -480,6 +480,51 @@ impl Default for SpectraConfigStoreConfig {
     }
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ServiceTokenConfig {
+    pub id: String,
+    pub name: String,
+    pub token_hash: String,
+    #[serde(default)]
+    pub app_id: Option<String>,
+    #[serde(default)]
+    pub allowed_operations: Vec<String>,
+    #[serde(default)]
+    pub revoked: bool,
+    #[serde(default)]
+    pub created_at: String,
+}
+
+fn default_scheduler_url() -> String {
+    "http://localhost:8080".to_string()
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct SpectraSchedulerConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_scheduler_url")]
+    pub url: String,
+    #[serde(default)]
+    pub auth_token: Option<String>,
+    #[serde(default)]
+    pub target_gateway_url: Option<String>,
+    #[serde(default)]
+    pub default_headers: HashMap<String, String>,
+}
+
+impl Default for SpectraSchedulerConfig {
+    fn default() -> Self {
+        SpectraSchedulerConfig {
+            enabled: false,
+            url: default_scheduler_url(),
+            auth_token: None,
+            target_gateway_url: None,
+            default_headers: HashMap::new(),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct SpectraConfig {
     pub bind_addr: String,
@@ -499,6 +544,10 @@ pub struct SpectraConfig {
     pub subscriptions: SpectraSubscriptionsConfig,
     #[serde(default)]
     pub admin: SpectraAdminConfig,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub service_tokens: Vec<ServiceTokenConfig>,
+    #[serde(default)]
+    pub scheduler: SpectraSchedulerConfig,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub interceptors: HashMap<String, InterceptorConfig>,
     #[serde(default)]
@@ -518,6 +567,8 @@ impl SpectraConfig {
             .set_default("upstream.addr", "localhost:4000")?
             .set_default("upstream.name", "default")?
             .set_default("dispatch.method", "nats")?
+            .set_default("scheduler.enabled", false)?
+            .set_default("scheduler.url", "http://localhost:8080")?
             .set_default("dispatch.addr", "127.0.0.1:4222")?
             .set_default("dispatch.name", "default")?
             .set_default("gql.paths", "/gql,/graphql")?

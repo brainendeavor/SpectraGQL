@@ -218,6 +218,54 @@ impl RequestInterceptor for DeployAuthInterceptor {
     }
 }
 
+/// Enforces service token authentication and populates InterceptorContext with service account claims.
+#[derive(Clone)]
+pub struct ServiceTokenInterceptor {
+    registry: std::sync::Arc<crate::core::service_tokens::ServiceTokenRegistry>,
+}
+
+impl ServiceTokenInterceptor {
+    pub fn new(registry: std::sync::Arc<crate::core::service_tokens::ServiceTokenRegistry>) -> Self {
+        Self { registry }
+    }
+}
+
+impl RequestInterceptor for ServiceTokenInterceptor {
+    fn intercept_request(
+        &self,
+        ctx: &mut InterceptorContext,
+        parts: &mut http::request::Parts,
+        _body: &str,
+    ) -> InterceptorVerdict {
+        let op_name = ctx.operation_name.as_deref().unwrap_or("");
+        let auth_header = parts
+            .headers
+            .get("authorization")
+            .and_then(|h| h.to_str().ok())
+            .map(|s| s.trim());
+
+        let mut token_opt = None;
+        if let Some(hdr) = auth_header {
+            if hdr.len() > 7 && hdr[..7].eq_ignore_ascii_case("bearer ") {
+                token_opt = Some(hdr[7..].trim());
+            }
+        }
+
+        if let Some(token) = token_opt {
+            if let Some(claims) = self.registry.authenticate(token, op_name) {
+                if let Some(ref sub) = claims.subject {
+                    if let Ok(v) = http::HeaderValue::from_str(sub) {
+                        parts.headers.insert("x-user-id", v);
+                    }
+                }
+                ctx.claims = Some(claims);
+            }
+        }
+
+        InterceptorVerdict::Pass
+    }
+}
+
 use std::sync::Arc;
 
 /// Pipeline composing multiple RequestInterceptors sequentially.

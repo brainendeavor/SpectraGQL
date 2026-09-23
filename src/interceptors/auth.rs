@@ -364,6 +364,7 @@ pub struct RbacRequestInterceptor {
     role_permissions: HashMap<String, Vec<String>>, // operation -> required roles
     l1_cache: Arc<Mutex<LruCache<String, CachedAuth>>>,
     cache_ttl: Duration,
+    service_tokens: Option<Arc<crate::core::service_tokens::ServiceTokenRegistry>>,
 }
 
 impl RbacRequestInterceptor {
@@ -385,7 +386,16 @@ impl RbacRequestInterceptor {
                 NonZeroUsize::new(DEFAULT_L1_CACHE_CAPACITY).unwrap_or(NonZeroUsize::MIN),
             ))),
             cache_ttl: Duration::from_secs(60),
+            service_tokens: None,
         }
+    }
+
+    pub fn with_service_tokens(
+        mut self,
+        service_tokens: Arc<crate::core::service_tokens::ServiceTokenRegistry>,
+    ) -> Self {
+        self.service_tokens = Some(service_tokens);
+        self
     }
 
     pub fn with_cache_capacity(mut self, capacity: usize) -> Self {
@@ -502,10 +512,22 @@ impl RequestInterceptor for RbacRequestInterceptor {
         // 3. Resolve identity claims if token is present
         let mut claims_opt = None;
         let mut token_error = None;
+        let mut is_service_token = false;
         if let Some(token) = token_opt {
-            match self.resolve_claims_from_token(token) {
-                Ok(c) => claims_opt = Some(c),
-                Err(e) => token_error = Some(e),
+            if let Some(ref registry) = self.service_tokens {
+                let req_app = ctx.metadata.get("app_id").map(|s| s.as_str())
+                    .or_else(|| parts.headers.get("x-spectra-app").and_then(|h| h.to_str().ok()));
+                if let Some(c) = registry.authenticate_scoped(token, req_app, op_name) {
+                    claims_opt = Some(c);
+                    is_service_token = true;
+                }
+            }
+
+            if claims_opt.is_none() {
+                match self.resolve_claims_from_token(token) {
+                    Ok(c) => claims_opt = Some(c),
+                    Err(e) => token_error = Some(e),
+                }
             }
         }
 
@@ -542,7 +564,9 @@ impl RequestInterceptor for RbacRequestInterceptor {
 
         // 5. Evaluate role requirements
         let required_roles = self.role_permissions.get(op_name);
-        let has_permission = if let Some(req) = required_roles {
+        let has_permission = if is_service_token {
+            true
+        } else if let Some(req) = required_roles {
             if let Some(ref c) = claims_opt {
                 c.roles.iter().any(|r| r == "*" || req.contains(r))
             } else {
@@ -963,4 +987,100 @@ mod tests {
         assert!(matches!(keys.get("rsa_key_1"), Some(JwksKey::RsaPkcs1 { .. })));
         assert!(matches!(keys.get("ed_key_2"), Some(JwksKey::Ed25519 { .. })));
     }
+
+    #[test]
+    fn test_rbac_interceptor_with_service_tokens() {
+        let registry = Arc::new(crate::core::service_tokens::ServiceTokenRegistry::new());
+        let (tok_cfg, secret) = registry.create_token(
+            "cron-worker",
+            None,
+            vec!["generateDailyBilling".to_string()],
+        );
+
+        let rbac = RbacRequestInterceptor::new()
+            .with_policies(PolicyMode::DenyUnlisted, PolicyMode::DenyUnlisted)
+            .with_service_tokens(registry.clone());
+
+        // 1. Authorized mutation with valid service token
+        let mut ctx = InterceptorContext::new(uuid::Uuid::now_v7(), crate::core::clock::HlcTimestamp::new(0, 0));
+        ctx.operation_name = Some("generateDailyBilling".to_string());
+        ctx.operation_type = Some(GraphQLOperationType::Mutation);
+
+        let req = http::Request::builder()
+            .header("Authorization", format!("Bearer {}", secret))
+            .body(())
+            .unwrap();
+        let (mut parts, _) = req.into_parts();
+
+        let verdict = rbac.intercept_request(&mut ctx, &mut parts, "{}");
+        assert!(matches!(verdict, InterceptorVerdict::Pass), "Expected authorized service token to pass");
+        assert!(ctx.claims.is_some());
+        assert_eq!(ctx.claims.unwrap().subject, Some("service:cron-worker".to_string()));
+
+        // 2. Unpermitted mutation with the same service token -> Denied
+        let mut ctx_unpermitted = InterceptorContext::new(uuid::Uuid::now_v7(), crate::core::clock::HlcTimestamp::new(0, 0));
+        ctx_unpermitted.operation_name = Some("deleteEverything".to_string());
+        ctx_unpermitted.operation_type = Some(GraphQLOperationType::Mutation);
+
+        let req2 = http::Request::builder()
+            .header("Authorization", format!("Bearer {}", secret))
+            .body(())
+            .unwrap();
+        let (mut parts2, _) = req2.into_parts();
+
+        let verdict2 = rbac.intercept_request(&mut ctx_unpermitted, &mut parts2, "{}");
+        assert!(matches!(verdict2, InterceptorVerdict::Reject(_)), "Expected unpermitted operation to be rejected");
+
+        // 3. Revoke token -> now even generateDailyBilling must fail immediately
+        registry.revoke_token(&tok_cfg.id);
+        let mut ctx3 = InterceptorContext::new(uuid::Uuid::now_v7(), crate::core::clock::HlcTimestamp::new(0, 0));
+        ctx3.operation_name = Some("generateDailyBilling".to_string());
+        ctx3.operation_type = Some(GraphQLOperationType::Mutation);
+
+        let req3 = http::Request::builder()
+            .header("Authorization", format!("Bearer {}", secret))
+            .body(())
+            .unwrap();
+        let (mut parts3, _) = req3.into_parts();
+
+        let verdict3 = rbac.intercept_request(&mut ctx3, &mut parts3, "{}");
+        assert!(matches!(verdict3, InterceptorVerdict::Reject(_)), "Expected revoked token to be rejected immediately");
+
+        // 4. Test app-scoped token enforcement
+        let (_scoped_tok, scoped_secret) = registry.create_token(
+            "coeval-worker",
+            Some("coeval".to_string()),
+            vec!["generateDailyBilling".to_string()],
+        );
+
+        // Matching app header -> Pass
+        let mut ctx4 = InterceptorContext::new(uuid::Uuid::now_v7(), crate::core::clock::HlcTimestamp::new(0, 0));
+        ctx4.operation_name = Some("generateDailyBilling".to_string());
+        ctx4.operation_type = Some(GraphQLOperationType::Mutation);
+
+        let req4 = http::Request::builder()
+            .header("Authorization", format!("Bearer {}", scoped_secret))
+            .header("x-spectra-app", "coeval")
+            .body(())
+            .unwrap();
+        let (mut parts4, _) = req4.into_parts();
+        let verdict4 = rbac.intercept_request(&mut ctx4, &mut parts4, "{}");
+        assert!(matches!(verdict4, InterceptorVerdict::Pass), "Expected matching app token to pass");
+        assert_eq!(ctx4.claims.unwrap().tenant_id, Some("coeval".to_string()));
+
+        // Mismatched app header -> Denied
+        let mut ctx5 = InterceptorContext::new(uuid::Uuid::now_v7(), crate::core::clock::HlcTimestamp::new(0, 0));
+        ctx5.operation_name = Some("generateDailyBilling".to_string());
+        ctx5.operation_type = Some(GraphQLOperationType::Mutation);
+
+        let req5 = http::Request::builder()
+            .header("Authorization", format!("Bearer {}", scoped_secret))
+            .header("x-spectra-app", "other_tenant")
+            .body(())
+            .unwrap();
+        let (mut parts5, _) = req5.into_parts();
+        let verdict5 = rbac.intercept_request(&mut ctx5, &mut parts5, "{}");
+        assert!(matches!(verdict5, InterceptorVerdict::Reject(_)), "Expected cross-app token to be rejected");
+    }
 }
+
