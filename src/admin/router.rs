@@ -24,6 +24,15 @@ pub enum AdminRoute {
     DnsStatus,
     DnsRescan,
     AuthVerify,
+    TokensList,
+    TokenCreate,
+    TokenRevoke,
+    TokenDelete,
+    SchedulerStatus,
+    SchedulesList,
+    ScheduleCreate,
+    ScheduleRun,
+    ScheduleDelete,
 }
 
 #[derive(Clone)]
@@ -31,6 +40,7 @@ pub struct AdminRouter {
     get_router: Router<AdminRoute>,
     post_router: Router<AdminRoute>,
     put_router: Router<AdminRoute>,
+    delete_router: Router<AdminRoute>,
     path_prefix: String,
 }
 
@@ -45,6 +55,7 @@ impl AdminRouter {
         let mut get_router = Router::new();
         let mut post_router = Router::new();
         let mut put_router = Router::new();
+        let mut delete_router = Router::new();
 
         // UI Dashboard
         let _ = get_router.insert(&clean_prefix, AdminRoute::Dashboard);
@@ -90,6 +101,12 @@ impl AdminRouter {
             ("/admin/api/dns", AdminRoute::DnsStatus),
             ("/admin/api/v1/auth/verify", AdminRoute::AuthVerify),
             ("/admin/api/auth/verify", AdminRoute::AuthVerify),
+            ("/admin/api/v1/tokens", AdminRoute::TokensList),
+            ("/admin/api/tokens", AdminRoute::TokensList),
+            ("/admin/api/v1/scheduler", AdminRoute::SchedulerStatus),
+            ("/admin/api/scheduler", AdminRoute::SchedulerStatus),
+            ("/admin/api/v1/schedules", AdminRoute::SchedulesList),
+            ("/admin/api/schedules", AdminRoute::SchedulesList),
         ];
 
         for (pattern, route) in get_routes {
@@ -118,6 +135,18 @@ impl AdminRouter {
             ("/admin/api/dns/rescan", AdminRoute::DnsRescan),
             ("/admin/api/v1/auth/verify", AdminRoute::AuthVerify),
             ("/admin/api/auth/verify", AdminRoute::AuthVerify),
+            ("/admin/api/v1/tokens", AdminRoute::TokenCreate),
+            ("/admin/api/tokens", AdminRoute::TokenCreate),
+            ("/admin/api/v1/tokens/{id}/revoke", AdminRoute::TokenRevoke),
+            ("/admin/api/tokens/{id}/revoke", AdminRoute::TokenRevoke),
+            ("/admin/api/v1/tokens/{id}/delete", AdminRoute::TokenDelete),
+            ("/admin/api/tokens/{id}/delete", AdminRoute::TokenDelete),
+            ("/admin/api/v1/schedules", AdminRoute::ScheduleCreate),
+            ("/admin/api/schedules", AdminRoute::ScheduleCreate),
+            ("/admin/api/v1/schedules/{name}/run", AdminRoute::ScheduleRun),
+            ("/admin/api/schedules/{name}/run", AdminRoute::ScheduleRun),
+            ("/admin/api/v1/schedules/{name}/delete", AdminRoute::ScheduleDelete),
+            ("/admin/api/schedules/{name}/delete", AdminRoute::ScheduleDelete),
         ];
 
         for (pattern, route) in post_routes {
@@ -142,10 +171,27 @@ impl AdminRouter {
             }
         }
 
+        // DELETE endpoints
+        let delete_routes = [
+            ("/admin/api/v1/tokens/{id}", AdminRoute::TokenDelete),
+            ("/admin/api/tokens/{id}", AdminRoute::TokenDelete),
+            ("/admin/api/v1/schedules/{name}", AdminRoute::ScheduleDelete),
+            ("/admin/api/schedules/{name}", AdminRoute::ScheduleDelete),
+        ];
+
+        for (pattern, route) in delete_routes {
+            let _ = delete_router.insert(pattern, route);
+            if clean_prefix != "/admin" {
+                let custom_pattern = pattern.replacen("/admin", &clean_prefix, 1);
+                let _ = delete_router.insert(custom_pattern, route);
+            }
+        }
+
         AdminRouter {
             get_router,
             post_router,
             put_router,
+            delete_router,
             path_prefix: clean_prefix,
         }
     }
@@ -159,6 +205,7 @@ impl AdminRouter {
             http::Method::GET => &self.get_router,
             http::Method::POST => &self.post_router,
             http::Method::PUT => &self.put_router,
+            http::Method::DELETE => &self.delete_router,
             _ => return None,
         };
 
@@ -345,6 +392,52 @@ mod tests {
             router.match_route(&Method::GET, "/admin/api/v1/auth/verify").map(|(r, _)| r),
             Some(AdminRoute::AuthVerify)
         );
+
+        // Service Token routes
+        assert_eq!(
+            router.match_route(&Method::GET, "/admin/api/v1/tokens").map(|(r, _)| r),
+            Some(AdminRoute::TokensList)
+        );
+        assert_eq!(
+            router.match_route(&Method::POST, "/admin/api/v1/tokens").map(|(r, _)| r),
+            Some(AdminRoute::TokenCreate)
+        );
+        let (route, params) = router
+            .match_route(&Method::POST, "/admin/api/v1/tokens/st_123/revoke")
+            .unwrap();
+        assert_eq!(route, AdminRoute::TokenRevoke);
+        assert_eq!(params.get("id").map(|s| s.as_str()), Some("st_123"));
+
+        let (route, params) = router
+            .match_route(&Method::DELETE, "/admin/api/v1/tokens/st_123")
+            .unwrap();
+        assert_eq!(route, AdminRoute::TokenDelete);
+        assert_eq!(params.get("id").map(|s| s.as_str()), Some("st_123"));
+
+        // Schedule routes
+        assert_eq!(
+            router.match_route(&Method::GET, "/admin/api/v1/scheduler").map(|(r, _)| r),
+            Some(AdminRoute::SchedulerStatus)
+        );
+        assert_eq!(
+            router.match_route(&Method::GET, "/admin/api/v1/schedules").map(|(r, _)| r),
+            Some(AdminRoute::SchedulesList)
+        );
+        assert_eq!(
+            router.match_route(&Method::POST, "/admin/api/v1/schedules").map(|(r, _)| r),
+            Some(AdminRoute::ScheduleCreate)
+        );
+        let (route, params) = router
+            .match_route(&Method::POST, "/admin/api/v1/schedules/daily-billing/run")
+            .unwrap();
+        assert_eq!(route, AdminRoute::ScheduleRun);
+        assert_eq!(params.get("name").map(|s| s.as_str()), Some("daily-billing"));
+
+        let (route, params) = router
+            .match_route(&Method::DELETE, "/admin/api/v1/schedules/daily-billing")
+            .unwrap();
+        assert_eq!(route, AdminRoute::ScheduleDelete);
+        assert_eq!(params.get("name").map(|s| s.as_str()), Some("daily-billing"));
 
         // Unknown
         assert_eq!(router.match_route(&Method::GET, "/admin/api/unknown"), None);

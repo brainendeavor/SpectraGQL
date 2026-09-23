@@ -1,0 +1,31 @@
+services:
+  spectragql:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.gateway
+    container_name: spectragql-gateway
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - SPECTRA_BIND_ADDR=0.0.0.0:8000
+      - SPECTRA_ADMIN_ENABLED=true
+      - SPECTRA_ADMIN_TOKEN=${SPECTRA_ADMIN_TOKEN:-spectragql-admin-token}
+      - SPECTRA_SCHEDULER_ENABLED=true
+      - SPECTRA_SCHEDULER_URL=http://dkron:8080
+      - SPECTRA_SCHEDULER_TARGET_URL=http://spectragql:8000/graphql
+    depends_on:
+      - dkron
+
+  dkron:
+    image: dkron/dkron:v3.2.6
+    container_name: spectragql-dkron
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    command: agent --server --bootstrap-expect=1 --data-dir=/dkron/data
+    volumes:
+      - dkron_data:/dkron/data
+
+volumes:
+  dkron_data:

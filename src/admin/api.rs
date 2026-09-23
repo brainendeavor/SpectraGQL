@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -203,3 +204,93 @@ pub struct AdminDnsStatusResponse {
 
 pub use crate::admin::eventsink::{ConsumerMetrics, EventSinkResponse, StreamMetrics};
 pub use crate::admin::traffic::{TrafficRecord, TrafficResponse, TrafficStats};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdminServiceTokenSummary {
+    pub id: String,
+    pub name: String,
+    pub masked_secret: String,
+    #[serde(default)]
+    pub app_id: Option<String>,
+    pub allowed_operations: Vec<String>,
+    pub revoked: bool,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdminCreateServiceTokenRequest {
+    pub name: String,
+    #[serde(default)]
+    pub app_id: Option<String>,
+    #[serde(default)]
+    pub allowed_operations: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdminCreateServiceTokenResponse {
+    pub token: AdminServiceTokenSummary,
+    pub secret: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdminRevokeTokenResponse {
+    pub success: bool,
+    pub id: String,
+    pub revoked: bool,
+}
+
+fn default_timezone() -> String {
+    "UTC".to_string()
+}
+
+fn default_post_method() -> String {
+    "POST".to_string()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdminScheduleSummary {
+    pub name: String,
+    pub schedule: String,
+    pub timezone: String,
+    pub target_url: String,
+    pub method: String,
+    pub next_run: Option<String>,
+    pub last_status: Option<String>,
+    pub success_count: u64,
+    pub error_count: u64,
+    pub disabled: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdminScheduleCreateRequest {
+    pub name: String,
+    pub schedule: String,
+    #[serde(default = "default_timezone")]
+    pub timezone: String,
+    pub target_url: Option<String>,
+    #[serde(default = "default_post_method")]
+    pub method: String,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    pub body: Option<String>,
+    #[serde(default)]
+    pub disabled: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdminScheduleRunResponse {
+    pub success: bool,
+    pub job_name: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdminSchedulerStatusResponse {
+    pub enabled: bool,
+    pub url: String,
+    pub available: bool,
+    pub target_gateway_url: String,
+    pub total_jobs: usize,
+}
+
+
