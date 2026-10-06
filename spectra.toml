@@ -5,22 +5,39 @@ bind_addr = "0.0.0.0:8000"
 # =============================================================================
 # Target address for upstream GraphQL queries and REST traffic.
 # Format: "hostname:port" or "ip:port" (e.g. "your-app:8080", "127.0.0.1:4000", "api.railway.internal:8080").
+# Single address (auto-expanded if DNS returns multiple IPs):
 [upstream]
 addr = "your-app:8080"
 name = "default"
+algorithm = "round_robin" # "round_robin" (default) | "consistent" | "sharded_consistent" | "random"
+
+# Optional: Consistent Hashing Key Strategy & Hot-Key Mitigation
+# hash_key = "header:x-tenant-id"   # "header:<name>" | "client_ip" | "operation_name" | "app_id"
+# replica_spread = 2                 # Top-K candidate round-robin (spread hot keys across K nodes)
 
 # =============================================================================
 # Named Microservice Upstreams (Optional)
 # =============================================================================
-# Additional backend targets for federated routes or chassis appliances.
+# Additional backend targets for federated routes, microservices, or chassis appliances.
 [upstreams.spectral_flux]
 addr = "127.0.0.1:8081"
 name = "spectral_flux"
+algorithm = "round_robin"
 
-# Example: Additional Named Microservice Upstream
-# [upstreams.billing]
-# addr = "billing-service:5001"
-# name = "billing"
+# Example: Multi-Replica Upstream Pool with Consistent Hashing
+# [upstreams.inventory]
+# name = "inventory"
+# addrs = ["inv-1:5001", "inv-2:5001", "inv-3:5001"]
+# algorithm = "consistent"
+# hash_key = "header:x-tenant-id"
+# replica_spread = 2
+
+# Example: Hierarchical Sharded Database Pool
+# [upstreams.customer_db]
+# name = "customer_db"
+# algorithm = "sharded_consistent"
+# hash_key = "header:x-tenant-id"
+# shards = ["shard_us_east", "shard_us_west"]
 
 [gql]
 paths = "/gql,/graphql"

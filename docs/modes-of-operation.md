@@ -200,6 +200,50 @@ topic_prefix = "spectra.events"
 
 ---
 
+## Mode A Upstream Load Balancing & Hybrid Hashing
+
+SpectraGQL integrates native, lock-free load balancing built on Cloudflare Pingora's `pingora-load-balancing` engine for Mode A query execution and microservice pass-through.
+
+### Supported Load-Balancing Strategies
+
+| Strategy | Algorithm Key | Description | Best For |
+| :--- | :--- | :--- | :--- |
+| **Round-Robin** | `round_robin` | Uniformly distributes requests across all resolved replica IPs using lock-free atomics. | Stateless query scaling across container pods. |
+| **Consistent Hashing** | `consistent` | Hashes a designated key (`header:<name>`, `client_ip`, `operation_name`, or `app_id`) onto a Ketama continuum ring. | Maximizing upstream AST & DataLoader in-memory cache hits. |
+| **Top-$K$ Replica Spreading** | `consistent` + `replica_spread = K` | Hashes to the top-$K$ candidate nodes on the ring, then round-robins among them. | **Hot-Key / Celebrity Tenant Mitigation.** Spreads load across $K$ nodes while confining cache footprint. |
+| **Hierarchical Sharded Pools** | `sharded_consistent` | Top-level Ketama ring maps keys to named shard pools; each shard pool load-balances across its replica set. | Multi-tenant partitioned databases and cell-based architectures. |
+
+### Configuration Examples
+
+```toml
+# Default Upstream Pool with Consistent Hashing & Hot-Key Protection
+[upstream]
+name = "default"
+addrs = ["query-1.internal:4000", "query-2.internal:4000", "query-3.internal:4000"]
+algorithm = "consistent"
+hash_key = "header:x-tenant-id"
+replica_spread = 2 # Hashes to top 2 nodes, round-robins between them
+
+# Hierarchical Sharded Database Pool
+[upstreams.customer_db]
+name = "customer_db"
+algorithm = "sharded_consistent"
+hash_key = "header:x-tenant-id"
+shards = ["shard_us_east", "shard_us_west"]
+
+[upstreams.shard_us_east]
+name = "shard_us_east"
+addrs = ["db-east-1:5432", "db-east-2:5432"]
+algorithm = "round_robin"
+
+[upstreams.shard_us_west]
+name = "shard_us_west"
+addrs = ["db-west-1:5432", "db-west-2:5432"]
+algorithm = "round_robin"
+```
+
+---
+
 ## Edge Interceptor Rejection Audit Convention
 
 When an incoming request is rejected at the gateway edge prior to upstream forwarding or command receipt emission (e.g. by a declarative CEL rule, WASM interceptor, depth limit, or payload sanitization failure), SpectraGQL publishes a structured audit event directly to the active event broker:

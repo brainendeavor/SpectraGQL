@@ -1,0 +1,474 @@
+use crate::core::config::{HashKeySource, LoadBalancingAlgorithm, SpectraUpstreamConfig};
+use anyhow::{anyhow, Result};
+use arc_swap::ArcSwap;
+use pingora::lb::selection::{Consistent, RoundRobin};
+use pingora::lb::{Backend, LoadBalancer};
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+/// A managed upstream pool of backend replica nodes supporting multiple load-balancing strategies:
+/// - Round-Robin (uniform distribution)
+/// - Ketama Consistent Hashing (cache affinity)
+/// - Top-K Replica Spreading (hot-key mitigation)
+/// - Hierarchical Sharded Consistent Hashing (sharded replica sets)
+/// - Direct Single-Backend (zero overhead bypass)
+pub struct UpstreamPool {
+    pub name: String,
+    pub algorithm: LoadBalancingAlgorithm,
+    pub hash_key_source: Option<HashKeySource>,
+    pub replica_spread: Option<usize>,
+    pub shards: Vec<String>,
+    pub targets: ArcSwap<Vec<String>>,
+    selector: ArcSwap<UpstreamSelectorInner>,
+}
+
+enum UpstreamSelectorInner {
+    Single(SocketAddr),
+    RoundRobin {
+        lb: Arc<LoadBalancer<RoundRobin>>,
+        backends: Vec<SocketAddr>,
+        counter: AtomicUsize,
+    },
+    Consistent {
+        lb: Arc<LoadBalancer<Consistent>>,
+        backends: Vec<SocketAddr>,
+        spread: Option<usize>,
+        spread_counter: AtomicUsize,
+    },
+    Sharded {
+        shard_names: Vec<String>,
+        // Pre-allocated virtual continuum ring for shards
+        shard_ring: Arc<LoadBalancer<Consistent>>,
+    },
+    Empty,
+}
+
+impl UpstreamPool {
+    /// Constructs a new UpstreamPool from configuration and resolved IP addresses.
+    pub fn new(config: &SpectraUpstreamConfig, resolved_addrs: &[SocketAddr]) -> Result<Self> {
+        let targets = config.all_target_addresses();
+        let selector = Self::build_selector(config, resolved_addrs)?;
+
+        Ok(Self {
+            name: config.name.clone(),
+            algorithm: config.algorithm,
+            hash_key_source: config.hash_key.clone(),
+            replica_spread: config.replica_spread,
+            shards: config.shards.clone(),
+            targets: ArcSwap::new(Arc::new(targets)),
+            selector: ArcSwap::new(Arc::new(selector)),
+        })
+    }
+
+    /// Builds the internal selector enum based on the configured algorithm and resolved addresses.
+    fn build_selector(
+        config: &SpectraUpstreamConfig,
+        resolved_addrs: &[SocketAddr],
+    ) -> Result<UpstreamSelectorInner> {
+        if config.algorithm == LoadBalancingAlgorithm::ShardedConsistent || !config.shards.is_empty() {
+            if config.shards.is_empty() {
+                return Err(anyhow!(
+                    "Upstream pool '{}' configured as sharded_consistent but no shards specified",
+                    config.name
+                ));
+            }
+            // For shard consistent hashing, we generate deterministic virtual endpoints
+            // on loopback IP so Pingora's Ketama continuum can map keys to shard names.
+            let mut virtual_backends = Vec::new();
+            for (idx, shard_name) in config.shards.iter().enumerate() {
+                // Generate a deterministic 127.100.x.y:4000 address
+                let third_octet = ((idx >> 8) & 0xFF) as u8;
+                let fourth_octet = (idx & 0xFF) as u8;
+                let v_addr: SocketAddr = format!("127.100.{}.{}:4000", third_octet, fourth_octet)
+                    .parse()
+                    .map_err(|e| anyhow!("Failed to create virtual shard address for '{}': {}", shard_name, e))?;
+                virtual_backends.push(v_addr);
+            }
+
+            let lb = LoadBalancer::<Consistent>::try_from_iter(virtual_backends)
+                .map_err(|e| anyhow!("Failed to initialize Ketama continuum for shards of '{}': {}", config.name, e))?;
+
+            return Ok(UpstreamSelectorInner::Sharded {
+                shard_names: config.shards.clone(),
+                shard_ring: Arc::new(lb),
+            });
+        }
+
+        if resolved_addrs.is_empty() {
+            return Ok(UpstreamSelectorInner::Empty);
+        }
+
+        if resolved_addrs.len() == 1 {
+            return Ok(UpstreamSelectorInner::Single(resolved_addrs[0]));
+        }
+
+        match config.algorithm {
+            LoadBalancingAlgorithm::RoundRobin | LoadBalancingAlgorithm::Random => {
+                let lb = LoadBalancer::<RoundRobin>::try_from_iter(resolved_addrs.to_vec())
+                    .map_err(|e| anyhow!("Failed to initialize RoundRobin load balancer for '{}': {}", config.name, e))?;
+
+                Ok(UpstreamSelectorInner::RoundRobin {
+                    lb: Arc::new(lb),
+                    backends: resolved_addrs.to_vec(),
+                    counter: AtomicUsize::new(0),
+                })
+            }
+            LoadBalancingAlgorithm::Consistent => {
+                let lb = LoadBalancer::<Consistent>::try_from_iter(resolved_addrs.to_vec())
+                    .map_err(|e| anyhow!("Failed to initialize Consistent load balancer for '{}': {}", config.name, e))?;
+
+                Ok(UpstreamSelectorInner::Consistent {
+                    lb: Arc::new(lb),
+                    backends: resolved_addrs.to_vec(),
+                    spread: config.replica_spread,
+                    spread_counter: AtomicUsize::new(0),
+                })
+            }
+            LoadBalancingAlgorithm::ShardedConsistent => unreachable!(),
+        }
+    }
+
+    /// Selects an upstream backend address according to the pool's load balancing algorithm.
+    ///
+    /// - `hash_key`: Key used for consistent hashing (e.g. tenant ID, client IP, op name).
+    /// - `registry`: Optional registry of all upstream pools, required when resolving hierarchical sharded pools.
+    pub fn select(
+        &self,
+        hash_key: Option<&[u8]>,
+        registry: Option<&HashMap<String, Arc<UpstreamPool>>>,
+    ) -> Option<SocketAddr> {
+        let selector = self.selector.load();
+        match selector.as_ref() {
+            UpstreamSelectorInner::Single(addr) => Some(*addr),
+
+            UpstreamSelectorInner::RoundRobin { lb, backends, counter } => {
+                if backends.is_empty() {
+                    return None;
+                }
+                // Try Pingora's native selector first
+                if let Some(backend) = lb.select(b"", 256) {
+                    if let Some(addr) = backend_to_socket_addr(&backend) {
+                        return Some(addr);
+                    }
+                }
+                // Lock-free atomic fallback across backends
+                let idx = counter.fetch_add(1, Ordering::Relaxed) % backends.len();
+                Some(backends[idx])
+            }
+
+            UpstreamSelectorInner::Consistent {
+                lb,
+                backends,
+                spread,
+                spread_counter,
+            } => {
+                if backends.is_empty() {
+                    return None;
+                }
+
+                let effective_key = hash_key.unwrap_or(b"");
+
+                // Hot-Key Mitigation: Top-K Replica Spreading
+                if let Some(k) = spread {
+                    if *k > 1 && backends.len() > 1 {
+                        let spread_limit = (*k).min(backends.len());
+                        let spread_idx = (spread_counter.fetch_add(1, Ordering::Relaxed) % spread_limit) as u8;
+
+                        // Zero-allocation stack buffer combining key and spread index
+                        let mut combined_buf = [0u8; 128];
+                        let key_len = effective_key.len().min(126);
+                        combined_buf[..key_len].copy_from_slice(&effective_key[..key_len]);
+                        combined_buf[key_len] = b':';
+                        combined_buf[key_len + 1] = spread_idx;
+                        let salt_slice = &combined_buf[..key_len + 2];
+
+                        if let Some(backend) = lb.select(salt_slice, 256) {
+                            if let Some(addr) = backend_to_socket_addr(&backend) {
+                                return Some(addr);
+                            }
+                        }
+                    }
+                }
+
+                // Standard Consistent Hashing
+                if let Some(backend) = lb.select(effective_key, 256) {
+                    if let Some(addr) = backend_to_socket_addr(&backend) {
+                        return Some(addr);
+                    }
+                }
+
+                // Fallback to first backend if ring search fails
+                backends.first().copied()
+            }
+
+            UpstreamSelectorInner::Sharded {
+                shard_names,
+                shard_ring,
+            } => {
+                if shard_names.is_empty() {
+                    return None;
+                }
+                let effective_key = hash_key.unwrap_or(b"");
+                // Select virtual backend from shard Ketama ring
+                let selected_shard_idx = if let Some(backend) = shard_ring.select(effective_key, 256) {
+                    if let Some(addr) = backend_to_socket_addr(&backend) {
+                        // Extract index from 127.100.x.y
+                        if let SocketAddr::V4(v4) = addr {
+                            let octets = v4.ip().octets();
+                            let idx = ((octets[2] as usize) << 8) | (octets[3] as usize);
+                            idx % shard_names.len()
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    }
+                } else {
+                    0
+                };
+
+                let target_shard_name = &shard_names[selected_shard_idx];
+
+                // Route through target shard pool
+                if let Some(reg) = registry {
+                    if let Some(shard_pool) = reg.get(target_shard_name) {
+                        return shard_pool.select(hash_key, Some(reg));
+                    }
+                }
+
+                None
+            }
+
+            UpstreamSelectorInner::Empty => None,
+        }
+    }
+
+    /// Dynamically updates the backend addresses of this pool (e.g. following a DNS rescan).
+    pub fn update_backends(&self, config: &SpectraUpstreamConfig, resolved_addrs: &[SocketAddr]) -> Result<()> {
+        let targets = config.all_target_addresses();
+        let new_selector = Self::build_selector(config, resolved_addrs)?;
+        self.targets.store(Arc::new(targets));
+        self.selector.store(Arc::new(new_selector));
+        Ok(())
+    }
+
+    /// Returns the currently active backend socket addresses.
+    pub fn backends(&self) -> Vec<SocketAddr> {
+        let selector = self.selector.load();
+        match selector.as_ref() {
+            UpstreamSelectorInner::Single(addr) => vec![*addr],
+            UpstreamSelectorInner::RoundRobin { backends, .. } => backends.clone(),
+            UpstreamSelectorInner::Consistent { backends, .. } => backends.clone(),
+            UpstreamSelectorInner::Sharded { .. } => Vec::new(),
+            UpstreamSelectorInner::Empty => Vec::new(),
+        }
+    }
+
+    /// Returns the configured targets (hostnames / IPs).
+    pub fn targets(&self) -> Vec<String> {
+        (**self.targets.load()).clone()
+    }
+}
+
+/// Helper converting a Pingora Backend into a standard std::net::SocketAddr.
+pub fn backend_to_socket_addr(backend: &Backend) -> Option<SocketAddr> {
+    match &backend.addr {
+        pingora::protocols::l4::socket::SocketAddr::Inet(addr) => Some(*addr),
+        _ => None,
+    }
+}
+
+/// Extracts the consistent hashing key from request headers, client IP, or GraphQL metadata.
+pub fn extract_hash_key<'a>(
+    source: &HashKeySource,
+    headers: &'a http::HeaderMap,
+    client_ip: Option<&'a SocketAddr>,
+    operation_name: Option<&'a str>,
+    app_id: Option<&'a str>,
+) -> Option<std::borrow::Cow<'a, [u8]>> {
+    match source {
+        HashKeySource::Header(name) => headers
+            .get(name.as_str())
+            .map(|v| std::borrow::Cow::Borrowed(v.as_bytes())),
+        HashKeySource::ClientIp => client_ip.map(|ip| {
+            let s = ip.ip().to_string();
+            std::borrow::Cow::Owned(s.into_bytes())
+        }),
+        HashKeySource::OperationName => operation_name.map(|op| std::borrow::Cow::Borrowed(op.as_bytes())),
+        HashKeySource::AppId => app_id.map(|app| std::borrow::Cow::Borrowed(app.as_bytes())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_single_backend_selection() {
+        let addr: SocketAddr = "127.0.0.1:4000".parse().unwrap();
+        let cfg = SpectraUpstreamConfig {
+            name: "test_single".to_string(),
+            description: None,
+            addr: "127.0.0.1:4000".to_string(),
+            addrs: vec![],
+            algorithm: LoadBalancingAlgorithm::RoundRobin,
+            hash_key: None,
+            replica_spread: None,
+            shards: vec![],
+        };
+        let pool = UpstreamPool::new(&cfg, &[addr]).unwrap();
+        assert_eq!(pool.select(None, None), Some(addr));
+    }
+
+    #[test]
+    fn test_round_robin_distribution() {
+        let a1: SocketAddr = "127.0.0.1:4001".parse().unwrap();
+        let a2: SocketAddr = "127.0.0.1:4002".parse().unwrap();
+        let a3: SocketAddr = "127.0.0.1:4003".parse().unwrap();
+        let cfg = SpectraUpstreamConfig {
+            name: "test_rr".to_string(),
+            description: None,
+            addr: String::new(),
+            addrs: vec!["127.0.0.1:4001".to_string(), "127.0.0.1:4002".to_string(), "127.0.0.1:4003".to_string()],
+            algorithm: LoadBalancingAlgorithm::RoundRobin,
+            hash_key: None,
+            replica_spread: None,
+            shards: vec![],
+        };
+        let pool = UpstreamPool::new(&cfg, &[a1, a2, a3]).unwrap();
+
+        let mut counts = HashMap::new();
+        for _ in 0..90 {
+            let selected = pool.select(None, None).unwrap();
+            *counts.entry(selected).or_insert(0) += 1;
+        }
+
+        // All 3 backends must receive traffic uniformly
+        assert_eq!(counts.len(), 3);
+        assert_eq!(*counts.get(&a1).unwrap(), 30);
+        assert_eq!(*counts.get(&a2).unwrap(), 30);
+        assert_eq!(*counts.get(&a3).unwrap(), 30);
+    }
+
+    #[test]
+    fn test_consistent_hashing_stickiness() {
+        let a1: SocketAddr = "127.0.0.1:4001".parse().unwrap();
+        let a2: SocketAddr = "127.0.0.1:4002".parse().unwrap();
+        let a3: SocketAddr = "127.0.0.1:4003".parse().unwrap();
+        let cfg = SpectraUpstreamConfig {
+            name: "test_ch".to_string(),
+            description: None,
+            addr: String::new(),
+            addrs: vec!["127.0.0.1:4001".to_string(), "127.0.0.1:4002".to_string(), "127.0.0.1:4003".to_string()],
+            algorithm: LoadBalancingAlgorithm::Consistent,
+            hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
+            replica_spread: None,
+            shards: vec![],
+        };
+        let pool = UpstreamPool::new(&cfg, &[a1, a2, a3]).unwrap();
+
+        let tenant_a = b"tenant-alpha-123";
+        let tenant_b = b"tenant-beta-456";
+
+        let first_a = pool.select(Some(tenant_a), None).unwrap();
+        let first_b = pool.select(Some(tenant_b), None).unwrap();
+
+        // 100% of subsequent requests for same tenant must route to the same node
+        for _ in 0..50 {
+            assert_eq!(pool.select(Some(tenant_a), None).unwrap(), first_a);
+            assert_eq!(pool.select(Some(tenant_b), None).unwrap(), first_b);
+        }
+    }
+
+    #[test]
+    fn test_top_k_replica_spreading() {
+        let a1: SocketAddr = "127.0.0.1:4001".parse().unwrap();
+        let a2: SocketAddr = "127.0.0.1:4002".parse().unwrap();
+        let a3: SocketAddr = "127.0.0.1:4003".parse().unwrap();
+        let a4: SocketAddr = "127.0.0.1:4004".parse().unwrap();
+        let cfg = SpectraUpstreamConfig {
+            name: "test_spread".to_string(),
+            description: None,
+            addr: String::new(),
+            addrs: vec![
+                "127.0.0.1:4001".to_string(),
+                "127.0.0.1:4002".to_string(),
+                "127.0.0.1:4003".to_string(),
+                "127.0.0.1:4004".to_string(),
+            ],
+            algorithm: LoadBalancingAlgorithm::Consistent,
+            hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
+            replica_spread: Some(2), // Spread over top 2 nodes
+            shards: vec![],
+        };
+        let pool = UpstreamPool::new(&cfg, &[a1, a2, a3, a4]).unwrap();
+
+        let tenant_x = b"tenant-celebrity-vip";
+        let mut chosen_nodes = std::collections::HashSet::new();
+
+        for _ in 0..50 {
+            let node = pool.select(Some(tenant_x), None).unwrap();
+            chosen_nodes.insert(node);
+        }
+
+        // Must be distributed across at most 2 nodes (the designated replica spread)
+        assert!(chosen_nodes.len() <= 2);
+        assert!(!chosen_nodes.is_empty());
+    }
+
+    #[test]
+    fn test_sharded_consistent_pool() {
+        let a1: SocketAddr = "127.0.0.1:5001".parse().unwrap();
+        let a2: SocketAddr = "127.0.0.1:5002".parse().unwrap();
+        let b1: SocketAddr = "127.0.0.1:6001".parse().unwrap();
+        let b2: SocketAddr = "127.0.0.1:6002".parse().unwrap();
+
+        let cfg_shard_a = SpectraUpstreamConfig {
+            name: "shard_a".to_string(),
+            description: None,
+            addr: String::new(),
+            addrs: vec!["127.0.0.1:5001".to_string(), "127.0.0.1:5002".to_string()],
+            algorithm: LoadBalancingAlgorithm::RoundRobin,
+            hash_key: None,
+            replica_spread: None,
+            shards: vec![],
+        };
+        let pool_a = Arc::new(UpstreamPool::new(&cfg_shard_a, &[a1, a2]).unwrap());
+
+        let cfg_shard_b = SpectraUpstreamConfig {
+            name: "shard_b".to_string(),
+            description: None,
+            addr: String::new(),
+            addrs: vec!["127.0.0.1:6001".to_string(), "127.0.0.1:6002".to_string()],
+            algorithm: LoadBalancingAlgorithm::RoundRobin,
+            hash_key: None,
+            replica_spread: None,
+            shards: vec![],
+        };
+        let pool_b = Arc::new(UpstreamPool::new(&cfg_shard_b, &[b1, b2]).unwrap());
+
+        let cfg_meta = SpectraUpstreamConfig {
+            name: "customer_shards".to_string(),
+            description: None,
+            addr: String::new(),
+            addrs: vec![],
+            algorithm: LoadBalancingAlgorithm::ShardedConsistent,
+            hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
+            replica_spread: None,
+            shards: vec!["shard_a".to_string(), "shard_b".to_string()],
+        };
+        let meta_pool = UpstreamPool::new(&cfg_meta, &[]).unwrap();
+
+        let mut registry = HashMap::new();
+        registry.insert("shard_a".to_string(), pool_a);
+        registry.insert("shard_b".to_string(), pool_b);
+
+        let selected = meta_pool.select(Some(b"tenant-alpha"), Some(&registry));
+        assert!(selected.is_some());
+        let addr = selected.unwrap();
+        // The selected address must belong to either shard_a or shard_b
+        assert!(addr == a1 || addr == a2 || addr == b1 || addr == b2);
+    }
+}

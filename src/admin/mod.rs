@@ -1823,6 +1823,8 @@ mod tests {
                 current_addr: "10.0.0.2:8080".to_string(),
                 previous_addr: None,
                 changed: false,
+                backends: vec!["10.0.0.2:8080".to_string()],
+                algorithm: Some("RoundRobin".to_string()),
             }],
         };
         let status_json = serde_json::to_string(&status).unwrap();
@@ -1841,6 +1843,8 @@ mod tests {
                 current_addr: "10.0.0.2:8080".to_string(),
                 previous_addr: Some("10.0.0.1:8080".to_string()),
                 changed: true,
+                backends: vec!["10.0.0.2:8080".to_string()],
+                algorithm: Some("RoundRobin".to_string()),
             }],
         };
         let rescan_json = serde_json::to_string(&rescan).unwrap();

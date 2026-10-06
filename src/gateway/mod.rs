@@ -1,4 +1,5 @@
 pub mod filters;
+pub mod upstream_pool;
 mod composite_service;
 mod gql_service;
 mod http_service;
@@ -10,6 +11,7 @@ pub use composite_service::{
 pub use filters::generate_command_receipt;
 pub use gql_service::GraphQLServiceProxy as GraphQLService;
 pub use http_service::HttpServiceProxy as HttpService;
+pub use upstream_pool::{UpstreamPool, backend_to_socket_addr, extract_hash_key};
 
 use crate::core::clock::HlcTimestamp;
 use crate::core::config::ModeADispatchPolicy;
@@ -53,6 +55,7 @@ pub struct SpectraProxyCtx {
     pub idempotency_key: Option<String>,
     pub is_replay: bool,
     pub target_upstream_addr: Option<std::net::SocketAddr>,
+    pub target_upstream_pool: Option<String>,
     pub is_mode_b_terminated: bool,
     pub dispatch_policy: ModeADispatchPolicy,
     pub active_operation: Option<String>,

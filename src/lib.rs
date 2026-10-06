@@ -8,13 +8,13 @@ pub mod subscriptions;
 pub mod telemetry;
 
 pub use core::{
-    ExecutionStrategy, HlcClock, HlcTimestamp, IdempotencyBackendType, InterceptorConfig,
-    InterceptorStage, InterceptorType, ModeADispatchPolicy, OperationMode, OperationOutcome,
+    ExecutionStrategy, HashKeySource, HlcClock, HlcTimestamp, IdempotencyBackendType, InterceptorConfig,
+    InterceptorStage, InterceptorType, LoadBalancingAlgorithm, ModeADispatchPolicy, OperationMode, OperationOutcome,
     SpectraAdminConfig, SpectraAppConfig, SpectraConfig, SpectraDispatchConfig, SpectraGqlConfig,
     SpectraIdempotencyConfig, SpectraModeAConfig, SpectraRestConfig, SpectraRouteConfig,
     SpectraSubscriptionsConfig, SpectraUpstreamConfig, SpectraWasmConfig,
 };
-pub use gateway::{CompositeService, ExtraServiceParams, ServiceConfig, generate_command_receipt};
+pub use gateway::{CompositeService, ExtraServiceParams, ServiceConfig, UpstreamPool, generate_command_receipt};
 pub use idempotency::{IdempotencyEngine, IdempotencyOutcome, IdempotencyRecord};
 pub use interceptors::{
     CelRequestInterceptor, CelResponseInterceptor, CelRuleEvaluator, CircuitBreakerConfig,

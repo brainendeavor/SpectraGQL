@@ -1,9 +1,10 @@
 use crate::core::clock::HlcClock;
-use crate::core::config::{SpectraModeAConfig, SpectraRouteConfig, SpectraSubscriptionsConfig};
+use crate::core::config::{LoadBalancingAlgorithm, SpectraModeAConfig, SpectraRouteConfig, SpectraSubscriptionsConfig, SpectraUpstreamConfig};
 use crate::gateway::filters::{
     AdminFilter, FaviconFilter, HealthFilter, IdempotencyFilter, IdempotencyInterceptResult, StrategyRouter,
     TelemetryDispatcher,
 };
+use crate::gateway::upstream_pool::{UpstreamPool, extract_hash_key};
 use crate::gateway::SpectraProxyService;
 use crate::gateway::{
     ExtraServiceParams, PathRouter, ProxyService, REQUEST_ID_HEADER, SpectraProxyCtx,
@@ -37,6 +38,7 @@ pub struct ServiceConfig {
 #[derive(Clone)]
 pub struct DynamicGatewayState {
     pub named_upstreams: Arc<HashMap<String, std::net::SocketAddr>>,
+    pub upstream_pools: Arc<HashMap<String, Arc<UpstreamPool>>>,
     pub upstream_targets: Arc<HashMap<String, String>>,
     pub dns_config: crate::core::config::SpectraDnsConfig,
     pub mode_a: SpectraModeAConfig,
@@ -55,6 +57,7 @@ impl Default for DynamicGatewayState {
     fn default() -> Self {
         Self {
             named_upstreams: Arc::new(HashMap::new()),
+            upstream_pools: Arc::new(HashMap::new()),
             upstream_targets: Arc::new(HashMap::new()),
             dns_config: crate::core::config::SpectraDnsConfig::default(),
             mode_a: SpectraModeAConfig::default(),
@@ -79,6 +82,29 @@ impl DynamicGatewayState {
     ) -> Result<Self> {
         use sha2::Digest;
         let (named_upstreams, upstream_targets) = new_cfg.resolve_all_upstreams_with_targets()?;
+        let (pools_addrs, _) = new_cfg.resolve_all_upstream_pools_with_targets()?;
+
+        let mut upstream_pools = HashMap::new();
+
+        // 1. Default pool
+        let def_cfg = new_cfg.gql_upstream();
+        let def_addrs = pools_addrs.get("default").cloned().unwrap_or_default();
+        let def_pool = Arc::new(UpstreamPool::new(def_cfg, &def_addrs)?);
+        upstream_pools.insert("default".to_string(), def_pool.clone());
+        if !def_cfg.name.is_empty() && def_cfg.name != "default" {
+            upstream_pools.insert(def_cfg.name.clone(), def_pool);
+        }
+
+        // 2. Named pools
+        for (key, cfg) in &new_cfg.upstreams {
+            let addrs = pools_addrs.get(key).cloned().unwrap_or_default();
+            let pool = Arc::new(UpstreamPool::new(cfg, &addrs)?);
+            upstream_pools.insert(key.clone(), pool.clone());
+            if !cfg.name.is_empty() && cfg.name != "default" {
+                upstream_pools.insert(cfg.name.clone(), pool);
+            }
+        }
+
         let interceptor_manager = crate::interceptors::InterceptorManager::from_config(new_cfg)?;
         let hash = format!("{:x}", sha2::Sha256::digest(raw_content.as_bytes()));
         let now_ms = std::time::SystemTime::now()
@@ -88,6 +114,7 @@ impl DynamicGatewayState {
 
         Ok(Self {
             named_upstreams: Arc::new(named_upstreams),
+            upstream_pools: Arc::new(upstream_pools),
             upstream_targets: Arc::new(upstream_targets),
             dns_config: new_cfg.dns.clone(),
             mode_a: new_cfg.gql.mode_a.clone(),
@@ -120,26 +147,50 @@ impl DynamicGatewayState {
             let prev_addr = prev_upstreams.get(name).cloned();
             use std::net::ToSocketAddrs;
             match target.to_socket_addrs() {
-                Ok(mut iter) => {
-                    if let Some(new_addr) = iter.next() {
+                Ok(iter) => {
+                    let new_addrs: Vec<std::net::SocketAddr> = iter.collect();
+                    if let Some(new_addr) = new_addrs.first().copied() {
                         let is_changed = prev_addr.map(|a| a != new_addr).unwrap_or(true);
                         if is_changed {
                             changed_count += 1;
                             log::info!(
-                                "DNS rescan: upstream '{}' ({}) updated from {:?} to {}",
+                                "DNS rescan: upstream '{}' ({}) updated from {:?} to {:?}",
                                 name,
                                 target,
                                 prev_addr,
-                                new_addr
+                                new_addrs
                             );
                         }
                         new_upstreams.insert(name.clone(), new_addr);
+
+                        if let Some(pool) = current_state.upstream_pools.get(name) {
+                            let dummy_cfg = SpectraUpstreamConfig {
+                                name: pool.name.clone(),
+                                description: None,
+                                addr: target.clone(),
+                                addrs: vec![],
+                                algorithm: pool.algorithm,
+                                hash_key: pool.hash_key_source.clone(),
+                                replica_spread: pool.replica_spread,
+                                shards: pool.shards.clone(),
+                            };
+                            let _ = pool.update_backends(&dummy_cfg, &new_addrs);
+                        }
+
+                        let pool = current_state.upstream_pools.get(name);
+                        let backends_str = pool
+                            .map(|p| p.backends().into_iter().map(|a| a.to_string()).collect())
+                            .unwrap_or_else(|| new_addrs.iter().map(|a| a.to_string()).collect());
+                        let algo_str = pool.map(|p| format!("{:?}", p.algorithm));
+
                         upstream_entries.push(crate::admin::api::AdminDnsUpstreamEntry {
                             name: name.clone(),
                             target: target.clone(),
                             current_addr: new_addr.to_string(),
                             previous_addr: prev_addr.map(|a| a.to_string()),
                             changed: is_changed,
+                            backends: backends_str,
+                            algorithm: algo_str,
                         });
                     } else {
                         log::warn!(
@@ -148,12 +199,20 @@ impl DynamicGatewayState {
                             target
                         );
                         if let Some(pa) = prev_addr {
+                            let pool = current_state.upstream_pools.get(name);
+                            let backends_str = pool
+                                .map(|p| p.backends().into_iter().map(|a| a.to_string()).collect())
+                                .unwrap_or_else(|| vec![pa.to_string()]);
+                            let algo_str = pool.map(|p| format!("{:?}", p.algorithm));
+
                             upstream_entries.push(crate::admin::api::AdminDnsUpstreamEntry {
                                 name: name.clone(),
                                 target: target.clone(),
                                 current_addr: pa.to_string(),
                                 previous_addr: Some(pa.to_string()),
                                 changed: false,
+                                backends: backends_str,
+                                algorithm: algo_str,
                             });
                         }
                     }
@@ -167,12 +226,20 @@ impl DynamicGatewayState {
                         prev_addr
                     );
                     if let Some(pa) = prev_addr {
+                        let pool = current_state.upstream_pools.get(name);
+                        let backends_str = pool
+                            .map(|p| p.backends().into_iter().map(|a| a.to_string()).collect())
+                            .unwrap_or_else(|| vec![pa.to_string()]);
+                        let algo_str = pool.map(|p| format!("{:?}", p.algorithm));
+
                         upstream_entries.push(crate::admin::api::AdminDnsUpstreamEntry {
                             name: name.clone(),
                             target: target.clone(),
                             current_addr: pa.to_string(),
                             previous_addr: Some(pa.to_string()),
                             changed: false,
+                            backends: backends_str,
+                            algorithm: algo_str,
                         });
                     }
                 }
@@ -214,12 +281,20 @@ impl DynamicGatewayState {
                 .get(name)
                 .map(|a| a.to_string())
                 .unwrap_or_else(|| "unresolved".to_string());
+            let pool = current_state.upstream_pools.get(name);
+            let backends = pool
+                .map(|p| p.backends().into_iter().map(|a| a.to_string()).collect())
+                .unwrap_or_default();
+            let algorithm = pool.map(|p| format!("{:?}", p.algorithm));
+
             upstream_entries.push(crate::admin::api::AdminDnsUpstreamEntry {
                 name: name.clone(),
                 target: target.clone(),
                 current_addr,
                 previous_addr: None,
                 changed: false,
+                backends,
+                algorithm,
             });
         }
         upstream_entries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -269,6 +344,7 @@ pub struct CompositeServiceProxy {
     router: PathRouter,
     pub idempotency_engine: Arc<IdempotencyEngine>,
     pub named_upstreams: Arc<HashMap<String, std::net::SocketAddr>>,
+    pub upstream_pools: Arc<HashMap<String, Arc<UpstreamPool>>>,
     pub upstream_targets: Arc<HashMap<String, String>>,
     pub mode_a: SpectraModeAConfig,
     pub routes: Arc<HashMap<String, SpectraRouteConfig>>,
@@ -336,6 +412,7 @@ impl CompositeServiceProxy {
             router: PathRouter::new(),
             idempotency_engine: Arc::new(IdempotencyEngine::default()),
             named_upstreams: Arc::new(HashMap::new()),
+            upstream_pools: Arc::new(HashMap::new()),
             upstream_targets: Arc::new(HashMap::new()),
             mode_a: SpectraModeAConfig::default(),
             routes: Arc::new(HashMap::new()),
@@ -357,6 +434,7 @@ impl CompositeServiceProxy {
     ) -> Self {
         let loaded = dynamic_state.load();
         self.named_upstreams = loaded.named_upstreams.clone();
+        self.upstream_pools = loaded.upstream_pools.clone();
         self.upstream_targets = loaded.upstream_targets.clone();
         self.mode_a = loaded.mode_a.clone();
         self.routes = loaded.routes.clone();
@@ -372,6 +450,7 @@ impl CompositeServiceProxy {
         let prev = self.dynamic_state.load();
         let new_state = DynamicGatewayState {
             named_upstreams: self.named_upstreams.clone(),
+            upstream_pools: self.upstream_pools.clone(),
             upstream_targets: self.upstream_targets.clone(),
             dns_config: prev.dns_config.clone(),
             mode_a: self.mode_a.clone(),
@@ -404,10 +483,36 @@ impl CompositeServiceProxy {
         mode_a: SpectraModeAConfig,
         routes: HashMap<String, SpectraRouteConfig>,
     ) -> Self {
+        let mut pools = HashMap::new();
+        for (k, v) in &named_upstreams {
+            let single_cfg = SpectraUpstreamConfig {
+                name: k.clone(),
+                description: None,
+                addr: v.to_string(),
+                addrs: vec![],
+                algorithm: LoadBalancingAlgorithm::RoundRobin,
+                hash_key: None,
+                replica_spread: None,
+                shards: vec![],
+            };
+            if let Ok(pool) = UpstreamPool::new(&single_cfg, &[*v]) {
+                pools.insert(k.clone(), Arc::new(pool));
+            }
+        }
         self.named_upstreams = Arc::new(named_upstreams);
+        self.upstream_pools = Arc::new(pools);
         self.upstream_targets = Arc::new(upstream_targets);
         self.mode_a = mode_a;
         self.routes = Arc::new(routes);
+        self.sync_dynamic_state();
+        self
+    }
+
+    pub fn with_upstream_pools(
+        mut self,
+        upstream_pools: HashMap<String, Arc<UpstreamPool>>,
+    ) -> Self {
+        self.upstream_pools = Arc::new(upstream_pools);
         self.sync_dynamic_state();
         self
     }
@@ -675,6 +780,7 @@ impl ProxyHttp for CompositeServiceProxy {
             idempotency_key: None,
             is_replay: false,
             target_upstream_addr: None,
+            target_upstream_pool: None,
             is_mode_b_terminated: false,
             dispatch_policy: dynamic.mode_a.dispatch_policy,
             active_operation: None,
@@ -729,18 +835,23 @@ impl ProxyHttp for CompositeServiceProxy {
             .and_then(|v| v.to_str().ok());
         if let Some(app) = Self::resolve_app_with_apps(&dynamic.apps, dynamic.default_app.as_deref(), host, header_app, path) {
             ctx.proxy_context.app_id = app.id.clone();
+            ctx.proxy_context.target_upstream_pool = Some(app.upstream.clone());
             if let Some(addr) = dynamic.named_upstreams.get(&app.upstream) {
                 ctx.proxy_context.target_upstream_addr = Some(*addr);
             }
         } else if let Some(ref def_id) = dynamic.default_app {
             ctx.proxy_context.app_id = def_id.clone();
             if let Some(app) = dynamic.apps.iter().find(|a| a.id == *def_id) {
+                ctx.proxy_context.target_upstream_pool = Some(app.upstream.clone());
                 if let Some(addr) = dynamic.named_upstreams.get(&app.upstream) {
                     ctx.proxy_context.target_upstream_addr = Some(*addr);
                 }
             }
-        } else if let Some(addr) = dynamic.named_upstreams.get("default") {
-            ctx.proxy_context.target_upstream_addr = Some(*addr);
+        } else {
+            ctx.proxy_context.target_upstream_pool = Some("default".to_string());
+            if let Some(addr) = dynamic.named_upstreams.get("default") {
+                ctx.proxy_context.target_upstream_addr = Some(*addr);
+            }
         }
 
         match self.get_service_config_and_handle_by_path(path) {
@@ -761,23 +872,53 @@ impl ProxyHttp for CompositeServiceProxy {
 
     async fn upstream_peer(
         &self,
-        _session: &mut Session,
+        session: &mut Session,
         ctx: &mut Self::CTX,
     ) -> pingora::Result<Box<HttpPeer>> {
         let dynamic = self.dynamic_state.load();
-        let upstream_addr = if let Some(target) = ctx.proxy_context.target_upstream_addr {
-            target
+
+        let pool_name = ctx.proxy_context.target_upstream_pool.as_deref().unwrap_or("default");
+        let pool_opt = dynamic.upstream_pools.get(pool_name);
+
+        let upstream_addr = if let Some(pool) = pool_opt {
+            let hash_key = pool.hash_key_source.as_ref().and_then(|source| {
+                let client_ip = session.client_addr().and_then(|a| a.as_inet());
+                let op_name = ctx.proxy_context.active_operation.as_deref()
+                    .or_else(|| ctx.proxy_context.request_info.as_ref().and_then(|r| r.gql.as_ref().and_then(|g| g.operation_name.as_deref())));
+                extract_hash_key(
+                    source,
+                    &session.req_header().headers,
+                    client_ip,
+                    op_name,
+                    Some(&ctx.proxy_context.app_id),
+                )
+            });
+
+            pool.select(hash_key.as_deref(), Some(&dynamic.upstream_pools))
+                .or(ctx.proxy_context.target_upstream_addr)
+                .or_else(|| dynamic.named_upstreams.get("default").copied())
+        } else if let Some(target) = ctx.proxy_context.target_upstream_addr {
+            Some(target)
         } else if let Some(default_addr) = dynamic.named_upstreams.get("default") {
-            *default_addr
+            Some(*default_addr)
         } else if let Some(handle) = ctx.service_handle {
             let service_config = self.get_service_config(handle);
-            service_config.upstream_addr
+            Some(service_config.upstream_addr)
         } else {
-            return Err(pingora::Error::explain(
-                ConnectNoRoute,
-                "No upstream peer available.",
-            ));
+            None
         };
+
+        let upstream_addr = match upstream_addr {
+            Some(a) => a,
+            None => {
+                return Err(pingora::Error::explain(
+                    ConnectNoRoute,
+                    "No upstream peer available.",
+                ));
+            }
+        };
+
+        ctx.proxy_context.target_upstream_addr = Some(upstream_addr);
 
         let upstream_ip_port = format!("{}:{}", upstream_addr.ip(), upstream_addr.port());
         let peer = HttpPeer::new(upstream_addr, false, upstream_ip_port);
@@ -1260,6 +1401,9 @@ impl ProxyHttp for CompositeServiceProxy {
                             return res;
                         }
 
+                        if let Some(upstream_name) = &route.upstream {
+                            ctx.proxy_context.target_upstream_pool = Some(upstream_name.clone());
+                        }
                         if let Some(addr) =
                             StrategyRouter::resolve_mode_a_upstream(route, &dynamic.named_upstreams)
                         {

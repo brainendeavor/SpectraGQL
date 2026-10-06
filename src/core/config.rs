@@ -154,12 +154,88 @@ impl Default for SpectraWasmConfig {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LoadBalancingAlgorithm {
+    #[default]
+    RoundRobin,
+    Consistent,
+    ShardedConsistent,
+    Random,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HashKeySource {
+    Header(String),
+    ClientIp,
+    OperationName,
+    AppId,
+}
+
+impl<'de> Deserialize<'de> for HashKeySource {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = String::deserialize(deserializer)?;
+        let trimmed = s.trim();
+        if trimmed.eq_ignore_ascii_case("client_ip") {
+            Ok(HashKeySource::ClientIp)
+        } else if trimmed.eq_ignore_ascii_case("operation_name") || trimmed.eq_ignore_ascii_case("op_name") {
+            Ok(HashKeySource::OperationName)
+        } else if trimmed.eq_ignore_ascii_case("app_id") || trimmed.eq_ignore_ascii_case("tenant_id") {
+            Ok(HashKeySource::AppId)
+        } else if let Some(header_name) = trimmed.strip_prefix("header:") {
+            Ok(HashKeySource::Header(header_name.to_lowercase()))
+        } else {
+            Ok(HashKeySource::Header(trimmed.to_lowercase()))
+        }
+    }
+}
+
+impl Serialize for HashKeySource {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        match self {
+            HashKeySource::Header(h) => serializer.serialize_str(&format!("header:{}", h)),
+            HashKeySource::ClientIp => serializer.serialize_str("client_ip"),
+            HashKeySource::OperationName => serializer.serialize_str("operation_name"),
+            HashKeySource::AppId => serializer.serialize_str("app_id"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct SpectraUpstreamConfig {
     #[serde(default = "default_upstream_name")]
     pub name: String,
     pub description: Option<String>,
+    #[serde(default)]
     pub addr: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub addrs: Vec<String>,
+    #[serde(default)]
+    pub algorithm: LoadBalancingAlgorithm,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash_key: Option<HashKeySource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replica_spread: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shards: Vec<String>,
+}
+
+impl SpectraUpstreamConfig {
+    pub fn all_target_addresses(&self) -> Vec<String> {
+        if !self.addrs.is_empty() {
+            self.addrs.clone()
+        } else if !self.addr.is_empty() {
+            vec![self.addr.clone()]
+        } else {
+            vec![]
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
@@ -695,7 +771,8 @@ impl SpectraConfig {
         let mut targets = HashMap::new();
 
         // 1. Default upstream
-        let def_addr_str = &self.gql_upstream().addr;
+        let def_targets = self.gql_upstream().all_target_addresses();
+        let def_addr_str = def_targets.first().cloned().unwrap_or_else(|| self.gql_upstream().addr.clone());
         let def_addr = def_addr_str
             .to_socket_addrs()?
             .next()
@@ -714,21 +791,85 @@ impl SpectraConfig {
 
         // 2. Named upstreams
         for (key, cfg) in &self.upstreams {
-            let addr = cfg
-                .addr
+            let cfg_targets = cfg.all_target_addresses();
+            if cfg_targets.is_empty() && (cfg.algorithm == LoadBalancingAlgorithm::ShardedConsistent || !cfg.shards.is_empty()) {
+                targets.insert(key.clone(), format!("shards: {:?}", cfg.shards));
+                continue;
+            }
+            let primary_addr_str = cfg_targets.first().cloned().unwrap_or_else(|| cfg.addr.clone());
+            let addr = primary_addr_str
                 .to_socket_addrs()?
                 .next()
                 .ok_or_else(|| {
                     std::io::Error::new(
                         std::io::ErrorKind::NotFound,
-                        format!("Could not resolve upstream {}: {}", key, cfg.addr),
+                        format!("Could not resolve upstream {}: {}", key, primary_addr_str),
                     )
                 })?;
             map.insert(key.clone(), addr);
-            targets.insert(key.clone(), cfg.addr.clone());
+            targets.insert(key.clone(), primary_addr_str.clone());
             if !cfg.name.is_empty() && cfg.name != "default" {
                 map.insert(cfg.name.clone(), addr);
-                targets.insert(cfg.name.clone(), cfg.addr.clone());
+                targets.insert(cfg.name.clone(), primary_addr_str.clone());
+            }
+        }
+
+        Ok((map, targets))
+    }
+
+    pub fn resolve_all_upstream_pools_with_targets(
+        &self,
+    ) -> Result<(HashMap<String, Vec<SocketAddr>>, HashMap<String, Vec<String>>), std::io::Error> {
+        use std::net::ToSocketAddrs;
+        let mut map: HashMap<String, Vec<SocketAddr>> = HashMap::new();
+        let mut targets: HashMap<String, Vec<String>> = HashMap::new();
+
+        let resolve_cfg_targets = |cfg: &SpectraUpstreamConfig| -> Result<(Vec<SocketAddr>, Vec<String>), std::io::Error> {
+            let target_strs = cfg.all_target_addresses();
+            if target_strs.is_empty() && (cfg.algorithm == LoadBalancingAlgorithm::ShardedConsistent || !cfg.shards.is_empty()) {
+                return Ok((Vec::new(), cfg.shards.clone()));
+            }
+            let mut addrs = Vec::new();
+            for target in &target_strs {
+                match target.to_socket_addrs() {
+                    Ok(resolved) => {
+                        for addr in resolved {
+                            if !addrs.contains(&addr) {
+                                addrs.push(addr);
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        log::warn!("Failed to resolve upstream target '{}' for '{}': {}", target, cfg.name, e);
+                    }
+                }
+            }
+            if addrs.is_empty() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("Could not resolve any socket addresses for upstream '{}' (targets: {:?})", cfg.name, target_strs),
+                ));
+            }
+            Ok((addrs, target_strs))
+        };
+
+        // 1. Default upstream
+        let (def_addrs, def_targets) = resolve_cfg_targets(self.gql_upstream())?;
+        map.insert("default".to_string(), def_addrs.clone());
+        targets.insert("default".to_string(), def_targets.clone());
+        if !self.gql_upstream().name.is_empty() && self.gql_upstream().name != "default" {
+            map.insert(self.gql_upstream().name.clone(), def_addrs);
+            targets.insert(self.gql_upstream().name.clone(), def_targets);
+        }
+
+        // 2. Named upstreams
+        for (key, cfg) in &self.upstreams {
+            let (addrs, target_strs) = resolve_cfg_targets(cfg)?;
+            map.insert(key.clone(), addrs.clone());
+            targets.insert(key.clone(), target_strs.clone());
+            if !cfg.name.is_empty() && cfg.name != "default" {
+                map.insert(cfg.name.clone(), addrs);
+                targets.insert(cfg.name.clone(), target_strs);
             }
         }
 
@@ -1288,5 +1429,54 @@ name = "default"
         assert_eq!(targets.get("default").unwrap(), "127.0.0.1:8080");
         assert_eq!(targets.get("inventory").unwrap(), "127.0.0.1:8081");
         assert_eq!(addrs.get("default").unwrap().to_string(), "127.0.0.1:8080");
+    }
+
+    #[test]
+    fn test_upstream_load_balancing_config_and_pool_resolution() {
+        let toml_str = r#"
+bind_addr = "0.0.0.0:8000"
+
+[upstream]
+name = "default"
+addrs = ["127.0.0.1:8080", "127.0.0.1:8081"]
+algorithm = "consistent"
+hash_key = "header:x-tenant-id"
+replica_spread = 2
+
+[upstreams.inventory]
+name = "inv"
+addrs = ["127.0.0.1:8082", "127.0.0.1:8083"]
+algorithm = "round_robin"
+
+[upstreams.sharded]
+name = "sharded"
+algorithm = "sharded_consistent"
+hash_key = "client_ip"
+shards = ["shard_a", "shard_b"]
+
+[dispatch]
+method = "nats"
+addr = "127.0.0.1:4222"
+name = "default"
+"#;
+        let cfg = SpectraConfig::from_toml_str(toml_str).unwrap();
+        assert_eq!(cfg.upstream.algorithm, LoadBalancingAlgorithm::Consistent);
+        assert_eq!(cfg.upstream.hash_key, Some(HashKeySource::Header("x-tenant-id".to_string())));
+        assert_eq!(cfg.upstream.replica_spread, Some(2));
+        assert_eq!(cfg.upstream.all_target_addresses(), vec!["127.0.0.1:8080", "127.0.0.1:8081"]);
+
+        let inv = cfg.upstreams.get("inventory").unwrap();
+        assert_eq!(inv.algorithm, LoadBalancingAlgorithm::RoundRobin);
+        assert_eq!(inv.all_target_addresses(), vec!["127.0.0.1:8082", "127.0.0.1:8083"]);
+
+        let sharded = cfg.upstreams.get("sharded").unwrap();
+        assert_eq!(sharded.algorithm, LoadBalancingAlgorithm::ShardedConsistent);
+        assert_eq!(sharded.hash_key, Some(HashKeySource::ClientIp));
+        assert_eq!(sharded.shards, vec!["shard_a", "shard_b"]);
+
+        let (pools, targets) = cfg.resolve_all_upstream_pools_with_targets().unwrap();
+        assert_eq!(pools.get("default").unwrap().len(), 2);
+        assert_eq!(targets.get("default").unwrap().len(), 2);
+        assert_eq!(pools.get("inventory").unwrap().len(), 2);
     }
 }

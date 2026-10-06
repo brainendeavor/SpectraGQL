@@ -6,8 +6,8 @@ pub mod types;
 
 pub use clock::{HlcClock, HlcTimestamp};
 pub use config::{
-    IdempotencyBackendType, InterceptorConfig, InterceptorStage, InterceptorType,
-    ServiceTokenConfig, SpectraAdminConfig, SpectraAppConfig, SpectraConfig,
+    HashKeySource, IdempotencyBackendType, InterceptorConfig, InterceptorStage, InterceptorType,
+    LoadBalancingAlgorithm, ServiceTokenConfig, SpectraAdminConfig, SpectraAppConfig, SpectraConfig,
     SpectraConfigStoreConfig, SpectraDispatchConfig, SpectraGqlConfig,
     SpectraIdempotencyConfig, SpectraModeAConfig, SpectraRestConfig, SpectraRouteConfig,
     SpectraSchedulerConfig, SpectraSubscriptionsConfig, SpectraUpstreamConfig, SpectraWasmConfig,

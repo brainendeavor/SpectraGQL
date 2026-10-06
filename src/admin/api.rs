@@ -183,6 +183,10 @@ pub struct AdminDnsUpstreamEntry {
     pub current_addr: String,
     pub previous_addr: Option<String>,
     pub changed: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub backends: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub algorithm: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
