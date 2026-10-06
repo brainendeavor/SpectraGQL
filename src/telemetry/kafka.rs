@@ -148,22 +148,35 @@ impl DispatchHandler for KafkaDispatch {
     }
 
     async fn dispatch_request_info(&self, request_info: &RequestInfo) -> pingora::Result<()> {
-        let payload_bytes = crate::telemetry::sink::JsonEventEncoder.encode_request(request_info)?;
+        let ce = crate::protocol::CloudEvent::from_request_info(request_info);
+        let payload_bytes = serde_json::to_vec(&ce).map_err(|e| {
+            pingora::Error::explain(
+                pingora::ErrorType::Custom("SerializationError"),
+                format!("CloudEvent serialization error: {}", e),
+            )
+        })?;
         let payload = String::from_utf8_lossy(&payload_bytes);
         let kafka_topic = self.kafka_topic(&self.get_dispatch_topic(request_info));
-        let req_id = request_info.request_id.to_string();
-        let hlc = request_info.hlc.to_compact_string();
-        let op_name = request_info
-            .gql
-            .as_ref()
-            .and_then(|g| g.operation_name.as_deref())
-            .unwrap_or("unknown");
+        let req_id = ce.id.clone();
+        let hlc = ce.hlc.clone().unwrap_or_default();
+        let op_name = ce.operation.clone().unwrap_or_else(|| "unknown".to_string());
+        let event_type = ce.r#type.clone();
+        let time_str = ce.time.clone();
 
         let headers = [
+            ("ce-specversion", "1.0"),
+            ("ce-id", req_id.as_str()),
+            ("ce-source", ce.source.as_str()),
+            ("ce-type", event_type.as_str()),
+            ("ce-time", time_str.as_str()),
+            ("ce-hlc", hlc.as_str()),
+            ("ce-operation", op_name.as_str()),
+            ("content-type", "application/cloudevents+json"),
+            // Legacy backwards-compatibility headers:
             ("event_type", "Command"),
             ("request_id", req_id.as_str()),
             ("hlc", hlc.as_str()),
-            ("operation", op_name),
+            ("operation", op_name.as_str()),
         ];
 
         let record = Self::build_record(Some(&req_id), &payload, &headers);

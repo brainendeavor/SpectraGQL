@@ -56,6 +56,47 @@ impl WebhookDispatch {
             ))
         }
     }
+
+    async fn send_webhook_with_headers(
+        &self,
+        topic: &str,
+        body: &str,
+        headers: &[(&'static str, String)],
+    ) -> pingora::Result<()> {
+        log::info!("WebhookDispatch: POST to {} (topic: {})", self.url, topic);
+        let mut req = self
+            .client
+            .post(&self.url)
+            .header("content-type", "application/cloudevents+json")
+            .header("x-spectra-topic", topic);
+
+        for (k, v) in headers {
+            req = req.header(*k, v.as_str());
+        }
+
+        let resp = req
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|e| {
+                log::error!("WebhookDispatch: request failed: {}", e);
+                pingora::Error::explain(
+                    pingora::ErrorType::WriteError,
+                    format!("Webhook request failed: {}", e),
+                )
+            })?;
+
+        if resp.status().is_success() {
+            log::info!("WebhookDispatch: success ({})", resp.status());
+            Ok(())
+        } else {
+            log::warn!("WebhookDispatch: HTTP status {}", resp.status());
+            Err(pingora::Error::explain(
+                pingora::ErrorType::Custom("WebhookHTTPError"),
+                format!("Webhook returned status {}", resp.status()),
+            ))
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -77,10 +118,16 @@ impl DispatchHandler for WebhookDispatch {
     }
 
     async fn dispatch_request_info(&self, request_info: &RequestInfo) -> pingora::Result<()> {
-        use crate::telemetry::sink::{EventSink, JsonEventEncoder};
         let topic = self.get_dispatch_topic(request_info);
-        let payload = JsonEventEncoder.encode_request(request_info)?;
-        self.publish(&topic, &payload).await
+        let ce = crate::protocol::CloudEvent::from_request_info(request_info);
+        let payload = serde_json::to_string(&ce).map_err(|e| {
+            pingora::Error::explain(
+                pingora::ErrorType::Custom("SerializationError"),
+                format!("CloudEvent serialization error: {}", e),
+            )
+        })?;
+        let headers = ce.binary_headers();
+        self.send_webhook_with_headers(&topic, &payload, &headers).await
     }
 
     async fn dispatch_response_info(

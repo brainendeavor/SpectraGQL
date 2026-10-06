@@ -476,6 +476,9 @@ window.addEventListener('keydown', (e) => {
   } else if (e.key === 'c') {
     e.preventDefault();
     toggleConfigModal();
+  } else if (e.key === 'v') {
+    e.preventDefault();
+    toggleAsyncApiModal();
   } else if (e.key === 'r') {
     e.preventDefault();
     refreshAll();
@@ -514,6 +517,7 @@ async function refreshAll() {
     typeof loadSchema === 'function' ? loadSchema() : Promise.resolve(),
     typeof loadIdemp === 'function' ? loadIdemp() : Promise.resolve(),
     typeof loadTokensList === 'function' ? loadTokensList() : Promise.resolve(),
-    typeof loadSchedulesData === 'function' ? loadSchedulesData() : Promise.resolve()
+    typeof loadSchedulesData === 'function' ? loadSchedulesData() : Promise.resolve(),
+    typeof loadAsyncApiSpec === 'function' ? loadAsyncApiSpec() : Promise.resolve()
   ]);
 }

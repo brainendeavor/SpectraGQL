@@ -21,6 +21,9 @@
         <button class="btn" onclick="openSchedulesModal()" id="btn-schedules-header" style="font-size: 12px; padding: 4px 10px; display: flex; align-items: center; gap: 6px;" title="Scheduled Jobs &amp; Dkron (j)">
           <span>⏱️</span> <span id="header-schedules-label">Schedules</span> <span id="header-schedules-badge" class="pill" style="display: none; font-size: 10px; padding: 1px 6px; background: rgba(168, 85, 247, 0.15); color: #c084fc;">0</span> <kbd>j</kbd>
         </button>
+        <a href="/admin/asyncapi" target="_blank" rel="noopener noreferrer" class="btn" id="btn-asyncapi-header" style="font-size: 12px; padding: 4px 10px; display: flex; align-items: center; gap: 6px; text-decoration: none;" title="Open AsyncAPI 3.0 Contract Explorer in a new tab (v)">
+          <span>📑</span> <span id="header-asyncapi-label">AsyncAPI 3.0</span> <span id="header-asyncapi-badge" class="pill" style="display: none; font-size: 10px; padding: 1px 6px; background: rgba(56, 189, 248, 0.15); color: #38bdf8;">0</span> <span style="font-size: 11px;">↗</span> <kbd>v</kbd>
+        </a>
         <button class="btn" onclick="openAdminSettingsModal()" id="btn-admin-auth-header" style="font-size: 12px; padding: 4px 10px; display: flex; align-items: center; gap: 6px;" title="Admin UI Settings &amp; Auth (a)">
           <span>🛡️</span> <span id="header-auth-label">Admin Auth</span> <span id="header-auth-dot" style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); transition: background 0.3s;"></span> <kbd>a</kbd>
         </button>
@@ -237,6 +240,7 @@
           </div>
         </div>
         <div style="display: flex; gap: 8px; align-items: center;">
+          <a href="/admin/asyncapi" target="_blank" rel="noopener noreferrer" class="btn btn-sm" id="btn-asyncapi-matrix" style="text-decoration: none;" title="View AsyncAPI 3.0 EDA Contracts in a new tab">📑 AsyncAPI Contracts ↗</a>
           <button class="btn btn-sm" onclick="openHelpModal('shortcuts')" title="View Keyboard Shortcuts (?)">⌨️ Shortcuts <kbd>?</kbd></button>
           <button class="btn btn-sm" onclick="rescanDns()" id="btn-rescan-dns" title="Rescan upstream DNS resolutions">🌐 Rescan DNS</button>
           <button class="btn btn-sm btn-primary" onclick="refreshSchema()" id="btn-refresh-schema-matrix">🔄 Refresh Schema</button>
@@ -973,6 +977,7 @@
         </div>
         <div>
           <div style="font-weight: 700; color: var(--text-muted); font-size: 11px; text-transform: uppercase; margin-bottom: 10px;">Actions &amp; Controls</div>
+          <div style="display: flex; justify-content: space-between; margin-bottom: 9px;"><span style="color: var(--text-bright);">AsyncAPI 3.0 Contracts</span> <kbd>v</kbd></div>
           <div style="display: flex; justify-content: space-between; margin-bottom: 9px;"><span style="color: var(--text-bright);">Service Tokens &amp; Revocation</span> <kbd>k</kbd></div>
           <div style="display: flex; justify-content: space-between; margin-bottom: 9px;"><span style="color: var(--text-bright);">Scheduled Jobs &amp; Dkron</span> <kbd>j</kbd></div>
           <div style="display: flex; justify-content: space-between; margin-bottom: 9px;"><span style="color: var(--text-bright);">Admin Auth &amp; Settings</span> <kbd>a</kbd></div>
@@ -991,6 +996,8 @@
       </div>
     </div>
   </div>
+
+
 
   <div id="toast-notification" style="display: none; position: fixed; bottom: 24px; right: 24px; z-index: 99999; padding: 10px 18px; border-radius: 6px; font-size: 13px; font-weight: 500; box-shadow: 0 8px 24px rgba(0,0,0,0.6); transition: opacity 0.3s ease; pointer-events: none;"></div>
 

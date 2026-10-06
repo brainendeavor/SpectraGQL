@@ -92,6 +92,9 @@ impl GraphQLRequestInfo {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(request_json) {
             let query = val.get("query").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let operation_name = val.get("operationName").and_then(|v| v.as_str()).map(|s| s.to_string());
+            if self.operation_name.is_none() {
+                self.operation_name = operation_name.clone();
+            }
             let variables = val.get("variables").cloned();
             let extensions = val.get("extensions").cloned();
             self.parsed_body = Some(GraphQLRequestBody {

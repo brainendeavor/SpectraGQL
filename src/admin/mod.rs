@@ -1,4 +1,5 @@
 pub mod api;
+pub mod asyncapi;
 pub mod eventsink;
 pub mod registry;
 pub mod router;
@@ -26,6 +27,7 @@ use crate::admin::api::{
     AdminIdempotencyResponse, AdminNamedUpstream, AdminRouteEntry, AdminRoutesResponse,
     AdminStatusResponse, AdminSubscriptionsResponse,
 };
+use crate::admin::asyncapi::AsyncApiGenerator;
 use crate::admin::schema_inspector::SchemaInspector;
 use crate::core::config::{SpectraAdminConfig, SpectraConfig, SpectraRouteConfig};
 use crate::gateway::DynamicGatewayState;
@@ -56,6 +58,8 @@ pub const ADMIN_HTML: &str = concat!(
     "\n",
     include_str!("assets/js/config.js"),
     "\n",
+    include_str!("assets/js/asyncapi.js"),
+    "\n",
     "\n    // Initial load and periodic polling\n",
     "    updateAuthUIState();\n",
     "    refreshAll();\n",
@@ -63,6 +67,7 @@ pub const ADMIN_HTML: &str = concat!(
     "  </script>\n</body>\n</html>\n"
 );
 pub const FAVICON_SVG: &str = include_str!("assets/favicon.svg");
+pub const ASYNCAPI_HTML: &str = include_str!("assets/asyncapi.html");
 
 /// Checks if a client IP address matches any pattern in the allowlist.
 /// Supports both exact IP matches ("127.0.0.1", "::1") and CIDR ranges ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16").
@@ -175,6 +180,7 @@ pub struct AdminEngine {
     pub config_store: Option<Arc<dyn crate::core::ConfigStore>>,
     pub service_tokens: Option<Arc<crate::core::service_tokens::ServiceTokenRegistry>>,
     pub scheduler: Option<Arc<scheduler::SchedulerClient>>,
+    pub asyncapi_generator: Arc<AsyncApiGenerator>,
 }
 
 impl AdminEngine {
@@ -203,6 +209,7 @@ impl AdminEngine {
                 upstream: a.upstream.clone(),
             })
             .collect();
+        let asyncapi_generator = Arc::new(AsyncApiGenerator::new());
 
         AdminEngine {
             config,
@@ -226,6 +233,7 @@ impl AdminEngine {
             config_store: None,
             service_tokens: None,
             scheduler: None,
+            asyncapi_generator,
         }
     }
 
@@ -328,6 +336,8 @@ impl AdminEngine {
                     let job_name = params.get("name").map(|s| s.as_str()).unwrap_or("");
                     self.handle_schedule_delete(session, job_name).await
                 }
+                AdminRoute::AsyncApi => self.handle_asyncapi(session).await,
+                AdminRoute::AsyncApiUi => self.handle_asyncapi_ui(session).await,
             }
         } else {
             self.handle_not_found(session, &path).await
@@ -384,6 +394,32 @@ impl AdminEngine {
                 .await
             {
                 log::debug!("Client disconnected before dashboard body write: {}", e);
+                return Ok(true);
+            }
+            Ok(true)
+        } else {
+            let body = serde_json::json!({
+                "error": "Not Found",
+                "message": "Admin UI is disabled in spectra.toml (enable_ui = false)"
+            });
+            self.respond_json(session, 404, &body).await
+        }
+    }
+
+    async fn handle_asyncapi_ui(&self, session: &mut Session) -> pingora::Result<bool> {
+        if self.config.enable_ui {
+            let mut header = ResponseHeader::build(200, None)?;
+            let _ = header.insert_header("content-type", "text/html; charset=utf-8");
+            let _ = header.insert_header("content-length", ASYNCAPI_HTML.len().to_string());
+            if let Err(e) = session.write_response_header(Box::new(header), false).await {
+                log::debug!("Client disconnected before asyncapi UI header write: {}", e);
+                return Ok(true);
+            }
+            if let Err(e) = session
+                .write_response_body(Some(bytes::Bytes::from_static(ASYNCAPI_HTML.as_bytes())), true)
+                .await
+            {
+                log::debug!("Client disconnected before asyncapi UI body write: {}", e);
                 return Ok(true);
             }
             Ok(true)
@@ -564,7 +600,10 @@ impl AdminEngine {
             .refresh(&upstream_url, &self.routes)
             .await
         {
-            Ok(coverage) => self.respond_json(session, 200, &coverage).await,
+            Ok(coverage) => {
+                self.asyncapi_generator.invalidate();
+                self.respond_json(session, 200, &coverage).await
+            }
             Err(err) => {
                 let err_body = serde_json::json!({
                     "error": "Introspection Refresh Failed",
@@ -574,6 +613,19 @@ impl AdminEngine {
                 self.respond_json(session, 502, &err_body).await
             }
         }
+    }
+
+    async fn handle_asyncapi(&self, session: &mut Session) -> pingora::Result<bool> {
+        let introspection = self.schema_inspector.get_introspection().await;
+        let doc = self.asyncapi_generator.get_or_generate(
+            &self.routes,
+            &self.broker_method,
+            &self.broker_addr,
+            &self.apps,
+            introspection.as_ref(),
+            None,
+        );
+        self.respond_json(session, 200, &*doc).await
     }
 
     async fn handle_subscriptions(
@@ -992,6 +1044,10 @@ impl AdminEngine {
             (v, h, u)
         };
 
+        if reload {
+            self.asyncapi_generator.invalidate();
+        }
+
         let resp = AdminConfigUpdateResponse {
             success: true,
             version,
@@ -1065,6 +1121,7 @@ impl AdminEngine {
                     let h = new_state.config_hash.clone();
                     let u = new_state.updated_at_epoch_ms;
                     dynamic_state.store(Arc::new(new_state));
+                    self.asyncapi_generator.invalidate();
                     log::info!("Admin: Hot-reloaded configuration from persistent store to version #{}", v);
                     (v, h, u)
                 }
@@ -1534,7 +1591,8 @@ impl AdminEngine {
                 "/admin/api/v1/tokens/:id/revoke",
                 "/admin/api/v1/scheduler",
                 "/admin/api/v1/schedules",
-                "/admin/api/v1/schedules/:name/run"
+                "/admin/api/v1/schedules/:name/run",
+                "/admin/api/v1/asyncapi.json"
             ]
         });
         self.respond_json(session, 404, &body).await
@@ -1673,7 +1731,24 @@ mod tests {
         assert!(ADMIN_HTML.contains("builder-pane-step-2"));
         assert!(ADMIN_HTML.contains("builder-pane-step-3"));
         assert!(ADMIN_HTML.contains("builder-cmd-preview-card"));
+        assert!(ADMIN_HTML.contains("/admin/api/v1/asyncapi.json"));
+        assert!(ADMIN_HTML.contains("/admin/asyncapi"));
+        assert!(ADMIN_HTML.contains("AsyncAPI 3.0"));
+        assert!(ADMIN_HTML.contains("openInAsyncApiStudio"));
         assert!(!ADMIN_HTML.contains('⚡'), "Admin UI must not contain lightning bolt emoji");
+    }
+
+    #[test]
+    fn test_asyncapi_html_embedding() {
+        assert!(ASYNCAPI_HTML.contains("<!DOCTYPE html>"));
+        assert!(ASYNCAPI_HTML.contains("AsyncAPI 3.0"));
+        assert!(ASYNCAPI_HTML.contains("CloudEvents 1.0"));
+        assert!(ASYNCAPI_HTML.contains("/admin/api/v1/asyncapi.json"));
+        assert!(ASYNCAPI_HTML.contains("openStudio"));
+        assert!(ASYNCAPI_HTML.contains("downloadJson"));
+        assert!(ASYNCAPI_HTML.contains("visualizer-container"));
+        assert!(ASYNCAPI_HTML.contains("explorer-channels-list"));
+        assert!(!ASYNCAPI_HTML.contains('⚡'), "AsyncAPI UI must not contain lightning bolt emoji");
     }
 
     #[test]
@@ -1807,5 +1882,51 @@ mod tests {
         let revoke_json = serde_json::to_string(&revoke_resp).unwrap();
         assert!(revoke_json.contains("\"success\":true"));
         assert!(revoke_json.contains("\"revoked\":true"));
+    }
+
+    #[test]
+    fn test_admin_asyncapi_generation_and_serialization() {
+        let mut routes = HashMap::new();
+        routes.insert(
+            "test_mutation_route".to_string(),
+            SpectraRouteConfig {
+                operation: "customMutation".to_string(),
+                mode: crate::core::types::ExecutionStrategy::AsyncCommandReceipt,
+                enabled: true,
+                upstream: None,
+                receipt_status: "ACCEPTED".to_string(),
+                interceptors: vec![],
+                dispatch_policy: None,
+            },
+        );
+
+        let apps = vec![crate::admin::api::SpectraAppSummary {
+            id: "app_one".to_string(),
+            name: "App One".to_string(),
+            domains: vec!["app.example.com".to_string()],
+            upstream: "default".to_string(),
+        }];
+
+        let generator = AsyncApiGenerator::new();
+        let doc = generator.get_or_generate(
+            &routes,
+            "nats",
+            "127.0.0.1:4222",
+            &apps,
+            None,
+            None,
+        );
+
+        let json_str = serde_json::to_string(&*doc).unwrap();
+        assert!(json_str.contains("\"asyncapi\":\"3.0.0\""));
+        assert!(json_str.contains("\"title\":\"App One Event API\""));
+        assert!(json_str.contains("\"address\":\"mutation.custommutation\""));
+        assert!(json_str.contains("\"publishCustomMutationCommand\""));
+        assert!(json_str.contains("\"consumeCustomMutationCommand\""));
+        assert!(json_str.contains("\"publishCustomMutationRejection\""));
+        assert!(json_str.contains("\"CustomMutationCloudEvent\""));
+        assert!(json_str.contains("\"CloudEventsHeaders\""));
+
+        generator.invalidate();
     }
 }

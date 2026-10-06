@@ -31,11 +31,12 @@ pub struct JsonEventEncoder;
 
 impl EventEncoder for JsonEventEncoder {
     fn encode_request(&self, request: &RequestInfo) -> pingora::Result<Vec<u8>> {
-        serde_json::to_vec(request).map_err(|e| {
-            log::error!("JsonEventEncoder: failed to serialize request: {:?}", e);
+        let ce = crate::protocol::CloudEvent::from_request_info(request);
+        serde_json::to_vec(&ce).map_err(|e| {
+            log::error!("JsonEventEncoder: failed to serialize CloudEvent: {:?}", e);
             pingora::Error::explain(
                 pingora::ErrorType::Custom("SerializationError"),
-                format!("Request serialization error: {}", e),
+                format!("CloudEvent serialization error: {}", e),
             )
         })
     }

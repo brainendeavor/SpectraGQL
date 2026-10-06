@@ -303,6 +303,10 @@ function renderMatrix() {
         <td style="white-space: nowrap;">${statusPill}</td>
         <td style="white-space: nowrap;">${interceptorsHtml}</td>
         <td style="white-space: nowrap; text-align: right;">
+            <a href="/admin/asyncapi#channel-${escapeHtml(r.operation.toLowerCase())}" target="_blank" rel="noopener noreferrer" class="btn btn-sm" style="font-size: 11px; padding: 4px 8px; display: inline-flex; align-items: center; gap: 4px; border-color: rgba(56, 189, 248, 0.4); background: rgba(56, 189, 248, 0.08); color: #38bdf8; white-space: nowrap; margin-right: 4px; text-decoration: none;" title="View AsyncAPI 3.0 event contract and schemas for ${escapeHtml(r.operation)} in a new tab">
+              <span>📑</span> AsyncAPI ↗
+            </a>
+          ` : ''}
           <button class="btn btn-sm" onclick="openScheduleModal('${escapeHtml(r.operation)}', '${r.isModeB ? 'Async' : 'Sync'}')" style="font-size: 11px; padding: 4px 10px; display: inline-flex; align-items: center; gap: 4px; border-color: rgba(168, 85, 247, 0.4); background: rgba(168, 85, 247, 0.08); color: #c084fc; white-space: nowrap;" title="Build, run or schedule this mutation">
             <span>⏱️</span> Schedule
           </button>

@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SpectraGQL - AsyncAPI 3.0 Contract Explorer</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="alternate icon" href="/favicon.ico">
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-subtle: #161b22;
+      --bg-surface: #21262d;
+      --border-default: #30363d;
+      --border-muted: #21262d;
+      --text-primary: #c9d1d9;
+      --text-bright: #f0f6fc;
+      --text-muted: #8b949e;
+      --accent-cyan: #00F0FF;
+      --accent-blue: #58a6ff;
+      --accent-green: #238636;
+      --accent-purple: #bc8cff;
+      --accent-amber: #d29922;
+      --accent-red: #f85149;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg-base);
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Top Navigation Bar */
+    header {
+      height: 56px;
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border-default);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      gap: 12px;
+      flex-shrink: 0;
+      z-index: 100;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      display: flex;
+      align-items: center;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .pill-asyncapi {
+      background: rgba(35, 134, 54, 0.18);
+      color: #3fb950;
+      border: 1px solid rgba(35, 134, 54, 0.35);
+    }
+
+    .pill-cloudevents {
+      background: rgba(188, 140, 255, 0.15);
+      color: var(--accent-purple);
+      border: 1px solid rgba(188, 140, 255, 0.3);
+    }
+
+    .pill-protocol {
+      background: rgba(88, 166, 255, 0.15);
+      color: var(--accent-blue);
+      border: 1px solid rgba(88, 166, 255, 0.3);
+    }
+
+    /* Navigation Mode Tabs */
+    .nav-tabs {
+      display: flex;
+      background: var(--bg-base);
+      padding: 3px;
+      border-radius: 8px;
+      border: 1px solid var(--border-default);
+      gap: 2px;
+    }
+
+    .nav-tab-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 500;
+      border-radius: 6px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+
+    .nav-tab-btn:hover {
+      color: var(--text-bright);
+      background: var(--bg-surface);
+    }
+
+    .nav-tab-btn.active {
+      color: var(--text-bright);
+      background: var(--bg-surface);
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+    }
+
+    /* Action Buttons */
+    .actions-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: none;
+      transition: all 0.15s ease;
+      border: 1px solid var(--border-default);
+      background: var(--bg-surface);
+      color: var(--text-bright);
+      white-space: nowrap;
+    }
+
+    .btn:hover {
+      background: #30363d;
+      border-color: #8b949e;
+    }
+
+    .btn-primary {
+      background: #1f6feb;
+      border-color: #388bfd;
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: #388bfd;
+    }
+
+    .btn-studio {
+      background: rgba(188, 140, 255, 0.15);
+      border-color: rgba(188, 140, 255, 0.4);
+      color: #d2a8ff;
+    }
+
+    .btn-studio:hover {
+      background: rgba(188, 140, 255, 0.25);
+    }
+
+    /* Main Viewport Content */
+    main {
+      flex: 1;
+      height: calc(100vh - 56px);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .view-pane {
+      width: 100%;
+      height: 100%;
+      display: none;
+      overflow: auto;
+    }
+
+    .view-pane.active {
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Visualizer Pane */
+    #pane-visualizer {
+      background: #0b1120;
+      position: relative;
+    }
+
+    #visualizer-loading {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      gap: 14px;
+      padding: 40px 20px;
+      color: var(--text-muted);
+    }
+
+    .status-spinner {
+      width: 28px;
+      height: 28px;
+      border: 3px solid rgba(88, 166, 255, 0.2);
+      border-top-color: var(--accent-blue);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    #visualizer-container {
+      width: 100%;
+      height: 100%;
+      overflow: auto;
+      display: none;
+    }
+
+    /* Explorer Pane */
+    #pane-explorer {
+      background: var(--bg-base);
+      padding: 24px;
+      overflow-y: auto;
+      gap: 20px;
+    }
+
+    .explorer-search-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      background: var(--bg-subtle);
+      padding: 12px 16px;
+      border-radius: 8px;
+      border: 1px solid var(--border-default);
+    }
+
+    .search-input {
+      background: var(--bg-base);
+      border: 1px solid var(--border-default);
+      border-radius: 6px;
+      color: var(--text-bright);
+      padding: 7px 12px;
+      font-size: 13px;
+      width: 320px;
+      outline: none;
+    }
+
+    .search-input:focus {
+      border-color: var(--accent-blue);
+    }
+
+    .channels-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .channel-card {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-default);
+      border-radius: 8px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      transition: border-color 0.2s;
+    }
+
+    .channel-card:hover {
+      border-color: #484f58;
+    }
+
+    /* Raw JSON Pane */
+    #pane-raw {
+      background: #050911;
+      height: 100%;
+      position: relative;
+    }
+
+    #raw-textarea {
+      width: 100%;
+      height: 100%;
+      resize: none;
+      background: transparent;
+      color: #7ee787;
+      border: none;
+      outline: none;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.6;
+      padding: 20px;
+      white-space: pre;
+      tab-size: 2;
+    }
+
+    /* Toast */
+    #toast {
+      display: none;
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      z-index: 99999;
+      padding: 10px 18px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.6);
+      transition: opacity 0.3s ease;
+      background: #1f2937;
+      color: #f3f4f6;
+      border: 1px solid #374151;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Navigation Header -->
+  <header>
+    <div class="brand-group">
+      <svg viewBox="0 0 512 512" width="28" height="28" style="filter: drop-shadow(0 0 6px rgba(0, 240, 255, 0.45)); flex-shrink: 0;">
+        <g id="mark">
+          <polygon points="158.9,51 429.8,51 336.2,153 206.3,153 285.6,205 203.7,286.9 75,205" fill="#FFFFFF"/>
+          <polygon points="312.9,221.9 437,302.5 349.2,461 87.4,461 181,356.4 310.9,356.4 233.6,302.5" fill="#00F0FF"/>
+        </g>
+      </svg>
+      <div class="brand-title">
+        <span style="color: #ffffff;">SPECTRA</span><span style="color: #00F0FF; margin-left: 2px;">GQL</span>
+      </div>
+      <span class="pill pill-asyncapi">AsyncAPI 3.0.0</span>
+      <span class="pill pill-cloudevents">CloudEvents 1.0</span>
+      <span class="pill pill-protocol" id="header-broker-protocol">NATS</span>
+      <span id="header-channels-count" class="pill" style="background: rgba(139, 148, 158, 0.15); color: var(--text-muted); border: 1px solid var(--border-default);">0 Channels</span>
+    </div>
+
+    <!-- Center Tab Switchers -->
+    <div class="nav-tabs">
+      <button class="nav-tab-btn active" id="tab-btn-visualizer" onclick="switchTab('visualizer')">
+        <span>🎨</span> Interactive Studio
+      </button>
+      <button class="nav-tab-btn" id="tab-btn-explorer" onclick="switchTab('explorer')">
+        <span>🧭</span> Channels &amp; Operations
+      </button>
+      <button class="nav-tab-btn" id="tab-btn-raw" onclick="switchTab('raw')">
+        <span>{ }</span> Raw Contract JSON
+      </button>
+    </div>
+
+    <!-- Right Actions -->
+    <div class="actions-group">
+      <button class="btn btn-studio" onclick="openStudio()" title="Copy contract to clipboard and launch AsyncAPI Studio in a new tab">
+        <span>🚀</span> AsyncAPI Studio ↗
+      </button>
+      <button class="btn" onclick="downloadJson()" title="Download raw asyncapi.json contract file">
+        <span>💾</span> Download JSON
+      </button>
+      <button class="btn" onclick="copyJson()" title="Copy raw contract JSON to clipboard">
+        <span>📋</span> Copy
+      </button>
+      <button class="btn" onclick="loadContract(true)" title="Refresh contract from gateway">
+        <span>↻</span> Refresh
+      </button>
+      <a href="/admin" class="btn" title="Back to SpectraGQL Admin Dashboard">
+        <span>←</span> Admin Console
+      </a>
+    </div>
+  </header>
+
+  <!-- Main Viewport -->
+  <main>
+    <!-- View 1: Interactive Studio (JIT CDN) -->
+    <section class="view-pane active" id="pane-visualizer">
+      <div id="visualizer-loading">
+        <div class="status-spinner"></div>
+        <div style="font-size: 15px; font-weight: 600; color: var(--text-bright);">Loading AsyncAPI 3.0 Web Component via JIT CDN...</div>
+        <div style="font-size: 12.5px; color: var(--text-muted); max-width: 520px; text-align: center; line-height: 1.5;">
+          Loads the official <code>@asyncapi/web-component</code> on demand from <code>esm.sh</code> to maintain an ultra-lean runtime container image (&lt; 25 MB).
+        </div>
+        <button class="btn btn-primary" onclick="switchTab('explorer')" style="margin-top: 8px;">
+          Open Offline Native Explorer
+        </button>
+      </div>
+      <div id="visualizer-container"></div>
+    </section>
+
+    <!-- View 2: Native Channels & Operations Explorer -->
+    <section class="view-pane" id="pane-explorer">
+      <div class="explorer-search-bar">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <input type="text" id="explorer-search-input" class="search-input" placeholder="Filter channels, operations, or schemas..." oninput="filterChannels(this.value)">
+          <span id="explorer-filter-count" style="font-size: 12.5px; color: var(--text-muted);"></span>
+        </div>
+        <div style="display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text-muted);">
+          <span>Content-Type: <code>application/cloudevents+json</code></span>
+        </div>
+      </div>
+      <div class="channels-grid" id="explorer-channels-list"></div>
+    </section>
+
+    <!-- View 3: Raw JSON Pane -->
+    <section class="view-pane" id="pane-raw">
+      <textarea id="raw-textarea" spellcheck="false" readonly placeholder="// Fetching AsyncAPI 3.0 specification..."></textarea>
+    </section>
+  </main>
+
+  <!-- Notification Toast -->
+  <div id="toast"></div>
+
+  <script>
+    let contractDoc = null;
+    let webComponentLoaded = false;
+
+    function showToast(msg, type = 'info') {
+      const toast = document.getElementById('toast');
+      if (!toast) return;
+      toast.innerText = msg;
+      toast.style.display = 'block';
+      toast.style.opacity = '1';
+      if (type === 'error') {
+        toast.style.borderLeft = '4px solid var(--accent-red)';
+      } else if (type === 'success') {
+        toast.style.borderLeft = '4px solid var(--accent-green)';
+      } else {
+        toast.style.borderLeft = '4px solid var(--accent-blue)';
+      }
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => { toast.style.display = 'none'; }, 300);
+      }, 3000);
+    }
+
+    function switchTab(tabId) {
+      const tabs = ['visualizer', 'explorer', 'raw'];
+      for (const t of tabs) {
+        const btn = document.getElementById(`tab-btn-${t}`);
+        const pane = document.getElementById(`pane-${t}`);
+        if (btn) btn.classList.toggle('active', t === tabId);
+        if (pane) pane.classList.toggle('active', t === tabId);
+      }
+
+      if (tabId === 'visualizer' && contractDoc) {
+        mountVisualizer(contractDoc);
+      }
+    }
+
+    async function loadContract(notify = false) {
+      try {
+        const res = await fetch('/admin/api/v1/asyncapi.json');
+        if (!res.ok) throw new Error(`Gateway returned HTTP ${res.status}`);
+        const doc = await res.json();
+        contractDoc = doc;
+
+        // Update headers
+        const server = Object.values(doc.servers || {})[0];
+        const protocolEl = document.getElementById('header-broker-protocol');
+        if (protocolEl && server) {
+          protocolEl.innerText = (server.protocol || 'nats').toUpperCase();
+        }
+
+        const channelCount = Object.keys(doc.channels || {}).length;
+        const countEl = document.getElementById('header-channels-count');
+        if (countEl) countEl.innerText = `${channelCount} Channels`;
+
+        // Populate Raw Textarea
+        const rawEl = document.getElementById('raw-textarea');
+        if (rawEl) rawEl.value = JSON.stringify(doc, null, 2);
+
+        // Populate Explorer
+        renderExplorer(doc);
+
+        // Mount Visualizer
+        mountVisualizer(doc);
+
+        // Check for deep-link hash
+        if (window.location.hash) {
+          handleHashNavigation(window.location.hash);
+        }
+
+        if (notify) showToast('AsyncAPI 3.0 specification reloaded', 'success');
+      } catch (err) {
+        console.error('Failed to load AsyncAPI contract:', err);
+        showToast(`Failed to load contract: ${err.message}`, 'error');
+      }
+    }
+
+    function handleHashNavigation(hash) {
+      if (!hash) return;
+      const clean = hash.replace(/^#/, '');
+      switchTab('explorer');
+      setTimeout(() => {
+        const el = document.getElementById(clean) || document.getElementById(`channel-${clean}`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.style.borderColor = 'var(--accent-blue)';
+          setTimeout(() => { el.style.borderColor = 'var(--border-default)'; }, 2500);
+        }
+      }, 150);
+    }
+
+    function renderExplorer(doc, filterQuery = '') {
+      const container = document.getElementById('explorer-channels-list');
+      const countEl = document.getElementById('explorer-filter-count');
+      if (!container) return;
+
+      const channels = Object.entries(doc.channels || {});
+      const schemas = doc.components?.schemas || {};
+      const q = filterQuery.toLowerCase().trim();
+
+      const filtered = channels.filter(([id, ch]) => {
+        if (!q) return true;
+        return id.toLowerCase().includes(q) ||
+          ch.address.toLowerCase().includes(q) ||
+          (ch.title && ch.title.toLowerCase().includes(q)) ||
+          (ch.summary && ch.summary.toLowerCase().includes(q));
+      });
+
+      if (countEl) {
+        countEl.innerText = q ? `Showing ${filtered.length} of ${channels.length} channels` : `${channels.length} channels available`;
+      }
+
+      if (filtered.length === 0) {
+        container.innerHTML = `
+          <div style="text-align: center; padding: 48px 20px; color: var(--text-muted); background: var(--bg-subtle); border: 1px dashed var(--border-default); border-radius: 8px;">
+            <div style="font-size: 32px; margin-bottom: 12px;">📑</div>
+            <div style="font-size: 15px; font-weight: 600; color: var(--text-bright);">No Matching Channels Found</div>
+            <div style="font-size: 13px; max-width: 520px; margin: 8px auto 0; line-height: 1.5;">
+              No Mode B mutation routes matched the query "${filterQuery}".
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = filtered.map(([channelId, ch]) => {
+        const isRejection = ch.address.startsWith('interceptors.rejected');
+        const badgeColor = isRejection ? 'var(--accent-amber)' : 'var(--accent-cyan)';
+        const badgeBg = isRejection ? 'rgba(210, 153, 34, 0.15)' : 'rgba(0, 240, 255, 0.12)';
+        const badgeText = isRejection ? 'Audit Rejection Stream' : 'Async Mutation Channel';
+        const cardAnchor = `channel-${channelId.toLowerCase()}`;
+
+        const sendOp = Object.entries(doc.operations || {}).find(([_, op]) => op.channel?.['$ref']?.includes(channelId) && op.action === 'send');
+        const recvOp = Object.entries(doc.operations || {}).find(([_, op]) => op.channel?.['$ref']?.includes(channelId) && op.action === 'receive');
+
+        // Extract message payload schema
+        const msgRef = ch.messages && (ch.messages.command || ch.messages.rejection);
+        const msgId = msgRef?.['$ref']?.split('/')?.pop();
+        const msgDef = msgId && doc.components?.messages?.[msgId];
+        const payloadRef = msgDef?.payload?.['$ref']?.split('/')?.pop();
+        const eventSchema = payloadRef && schemas[payloadRef];
+
+        let dataPropsHtml = '';
+        if (eventSchema && eventSchema.properties && eventSchema.properties.data) {
+          const dataRef = eventSchema.properties.data['$ref']?.split('/')?.pop();
+          const dataSchema = dataRef ? schemas[dataRef] : eventSchema.properties.data;
+
+          if (dataSchema && dataSchema.properties) {
+            const reqFields = Array.isArray(dataSchema.required) ? dataSchema.required : [];
+            const rows = Object.entries(dataSchema.properties).map(([name, def]) => {
+              const isReq = reqFields.includes(name);
+              const typeStr = def.type || (def['$ref'] ? def['$ref'].split('/').pop() : 'any');
+              const fmtStr = def.format ? ` (${def.format})` : '';
+              return `
+                <tr>
+                  <td style="padding: 7px 12px; font-family: ui-monospace, monospace; color: ${isReq ? 'var(--accent-red)' : 'var(--text-bright)'}; font-weight: 500;">
+                    ${name}${isReq ? ' <span style="color:var(--accent-red);" title="Required">*</span>' : ''}
+                  </td>
+                  <td style="padding: 7px 12px; font-family: ui-monospace, monospace; color: var(--accent-blue);">${typeStr}${fmtStr}</td>
+                  <td style="padding: 7px 12px; color: var(--text-muted); font-size: 12.5px;">${def.description || '—'}</td>
+                </tr>
+              `;
+            }).join('');
+
+            dataPropsHtml = `
+              <div style="margin-top: 10px; background: #050911; border: 1px solid var(--border-default); border-radius: 6px; overflow: hidden;">
+                <div style="padding: 6px 12px; background: var(--bg-surface); font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em;">
+                  CloudEvents 1.0 Data Payload (GraphQL Arguments)
+                </div>
+                <table style="width: 100%; border-collapse: collapse; font-size: 12.5px; text-align: left;">
+                  <thead>
+                    <tr style="border-bottom: 1px solid var(--border-default); color: var(--text-muted); font-size: 11px;">
+                      <th style="padding: 6px 12px;">Field</th>
+                      <th style="padding: 6px 12px;">Type</th>
+                      <th style="padding: 6px 12px;">Description</th>
+                    </tr>
+                  </thead>
+                  <tbody>${rows}</tbody>
+                </table>
+              </div>
+            `;
+          }
+        }
+
+        return `
+          <div class="channel-card" id="${cardAnchor}">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px;">
+              <div>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <span class="pill" style="background: ${badgeBg}; color: ${badgeColor}; border: 1px solid ${badgeColor}33;">${badgeText}</span>
+                  <span style="font-size: 16px; font-weight: 700; color: var(--text-bright);">${ch.title || channelId}</span>
+                </div>
+                <div style="font-size: 13px; color: var(--text-muted); margin-top: 4px;">
+                  ${ch.summary || ch.description || 'Event channel for CQRS Mode B mutations.'}
+                </div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 6px;">
+                <code style="background: var(--bg-base); padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border-default); font-size: 12px; color: var(--accent-cyan); font-family: ui-monospace, monospace;">${ch.address}</code>
+                <button class="btn btn-sm" onclick="navigator.clipboard.writeText('${ch.address}'); showToast('Address copied: ${ch.address}', 'info');" style="padding: 3px 8px;" title="Copy address">📋</button>
+              </div>
+            </div>
+
+            <!-- Operations Grid -->
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px;">
+              ${sendOp ? `
+                <div style="background: var(--bg-base); border: 1px solid var(--border-muted); border-radius: 6px; padding: 10px;">
+                  <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 4px;">
+                    <span class="pill" style="font-size: 10px; background: rgba(35, 134, 54, 0.2); color: #3fb950; border: 1px solid rgba(35, 134, 54, 0.4);">ACTION: SEND</span>
+                    <strong style="font-size: 13px; color: var(--text-bright);">${sendOp[0]}</strong>
+                  </div>
+                  <div style="font-size: 12px; color: var(--text-muted);">
+                    ${sendOp[1].summary || 'Gateway edge terminates mutation and dispatches CloudEvent.'}
+                  </div>
+                </div>
+              ` : ''}
+
+              ${recvOp ? `
+                <div style="background: var(--bg-base); border: 1px solid var(--border-muted); border-radius: 6px; padding: 10px;">
+                  <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 4px;">
+                    <span class="pill" style="font-size: 10px; background: rgba(188, 140, 255, 0.15); color: var(--accent-purple); border: 1px solid rgba(188, 140, 255, 0.3);">ACTION: RECEIVE</span>
+                    <strong style="font-size: 13px; color: var(--text-bright);">${recvOp[0]}</strong>
+                  </div>
+                  <div style="font-size: 12px; color: var(--text-muted);">
+                    ${recvOp[1].summary || 'Downstream Fluxcell or worker consumes message.'}
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+
+            <!-- Payload Schema -->
+            ${dataPropsHtml}
+          </div>
+        `;
+      }).join('');
+    }
+
+    function filterChannels(query) {
+      if (contractDoc) renderExplorer(contractDoc, query);
+    }
+
+    function mountVisualizer(doc) {
+      const container = document.getElementById('visualizer-container');
+      const loading = document.getElementById('visualizer-loading');
+      if (!container) return;
+
+      const render = () => {
+        try {
+          container.innerHTML = '';
+          const comp = document.createElement('asyncapi-component');
+          comp.setAttribute('id', 'asyncapi-standalone-comp');
+          comp.setAttribute('cssImportPath', 'https://unpkg.com/@asyncapi/react-component@next/styles/default.min.css');
+          comp.schema = doc;
+
+          container.appendChild(comp);
+          if (loading) loading.style.display = 'none';
+          container.style.display = 'block';
+        } catch (e) {
+          console.warn('Failed to render asyncapi-component:', e);
+          if (loading) loading.style.display = 'flex';
+          container.style.display = 'none';
+        }
+      };
+
+      if (customElements.get('asyncapi-component') || webComponentLoaded) {
+        render();
+        return;
+      }
+
+      const script = document.createElement('script');
+      script.type = 'module';
+      script.src = 'https://esm.sh/@asyncapi/web-component@next';
+      script.onload = () => {
+        webComponentLoaded = true;
+        render();
+      };
+      script.onerror = () => {
+        console.warn('CDN resource unavailable. Switching to offline explorer.');
+        if (loading) {
+          loading.innerHTML = `
+            <div style="font-size: 32px; margin-bottom: 8px;">🌐</div>
+            <div style="font-size: 15px; font-weight: 600; color: var(--text-bright);">CDN Unavailable (Offline / Air-Gapped Environment)</div>
+            <div style="font-size: 12.5px; color: var(--text-muted); max-width: 480px; text-align: center; line-height: 1.5; margin-top: 6px;">
+              The external web component CDN could not be reached. The native <strong>Channels &amp; Operations Explorer</strong> and <strong>Raw Contract JSON</strong> remain 100% functional with zero dependencies.
+            </div>
+            <button class="btn btn-primary" onclick="switchTab('explorer')" style="margin-top: 14px;">
+              Open Native Channels &amp; Operations Explorer
+            </button>
+          `;
+        }
+      };
+      document.head.appendChild(script);
+    }
+
+    function openStudio() {
+      if (!contractDoc) {
+        showToast('No contract loaded', 'error');
+        return;
+      }
+      const jsonStr = JSON.stringify(contractDoc, null, 2);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(jsonStr).then(() => {
+          showToast('Contract copied! Paste directly into AsyncAPI Studio.', 'success');
+        }).catch(() => {});
+      }
+      window.open('https://studio.asyncapi.com/', '_blank', 'noopener,noreferrer');
+    }
+
+    function downloadJson() {
+      if (!contractDoc) return;
+      const blob = new Blob([JSON.stringify(contractDoc, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'asyncapi.json';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('Downloaded asyncapi.json', 'success');
+    }
+
+    function copyJson() {
+      if (!contractDoc) return;
+      const str = JSON.stringify(contractDoc, null, 2);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(str).then(() => {
+          showToast('AsyncAPI contract copied to clipboard', 'info');
+        });
+      } else {
+        const tx = document.getElementById('raw-textarea');
+        if (tx) {
+          tx.select();
+          document.execCommand('copy');
+          showToast('AsyncAPI contract copied to clipboard', 'info');
+        }
+      }
+    }
+
+    window.addEventListener('hashchange', () => {
+      handleHashNavigation(window.location.hash);
+    });
+
+    // Keyboard Shortcuts
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.key === '1') switchTab('visualizer');
+      else if (e.key === '2') switchTab('explorer');
+      else if (e.key === '3') switchTab('raw');
+      else if (e.key === 'r') loadContract(true);
+      else if (e.key === 's') openStudio();
+      else if (e.key === 'd') downloadJson();
+    });
+
+    // Initial load
+    loadContract();
+  </script>
+</body>
+</html>

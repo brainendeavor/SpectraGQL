@@ -33,6 +33,8 @@ pub enum AdminRoute {
     ScheduleCreate,
     ScheduleRun,
     ScheduleDelete,
+    AsyncApi,
+    AsyncApiUi,
 }
 
 #[derive(Clone)]
@@ -75,6 +77,16 @@ impl AdminRouter {
             let _ = get_router.insert("/admin/favicon.ico", AdminRoute::Favicon);
         }
 
+        // AsyncAPI Full-Tab UI routes
+        let _ = get_router.insert(format!("{}/asyncapi", clean_prefix), AdminRoute::AsyncApiUi);
+        let _ = get_router.insert(format!("{}/asyncapi/", clean_prefix), AdminRoute::AsyncApiUi);
+        let _ = get_router.insert(format!("{}/asyncapi.html", clean_prefix), AdminRoute::AsyncApiUi);
+        if clean_prefix != "/admin" {
+            let _ = get_router.insert("/admin/asyncapi", AdminRoute::AsyncApiUi);
+            let _ = get_router.insert("/admin/asyncapi/", AdminRoute::AsyncApiUi);
+            let _ = get_router.insert("/admin/asyncapi.html", AdminRoute::AsyncApiUi);
+        }
+
         // GET endpoints
         let get_routes = [
             ("/admin/api/v1/status", AdminRoute::Status),
@@ -107,6 +119,10 @@ impl AdminRouter {
             ("/admin/api/scheduler", AdminRoute::SchedulerStatus),
             ("/admin/api/v1/schedules", AdminRoute::SchedulesList),
             ("/admin/api/schedules", AdminRoute::SchedulesList),
+            ("/admin/api/v1/asyncapi.json", AdminRoute::AsyncApi),
+            ("/admin/api/asyncapi.json", AdminRoute::AsyncApi),
+            ("/admin/api/v1/asyncapi", AdminRoute::AsyncApi),
+            ("/admin/api/asyncapi", AdminRoute::AsyncApi),
         ];
 
         for (pattern, route) in get_routes {
@@ -439,6 +455,32 @@ mod tests {
         assert_eq!(route, AdminRoute::ScheduleDelete);
         assert_eq!(params.get("name").map(|s| s.as_str()), Some("daily-billing"));
 
+        // AsyncAPI routes
+        assert_eq!(
+            router.match_route(&Method::GET, "/admin/api/v1/asyncapi.json").map(|(r, _)| r),
+            Some(AdminRoute::AsyncApi)
+        );
+        assert_eq!(
+            router.match_route(&Method::GET, "/admin/api/asyncapi.json").map(|(r, _)| r),
+            Some(AdminRoute::AsyncApi)
+        );
+        assert_eq!(
+            router.match_route(&Method::GET, "/admin/api/v1/asyncapi").map(|(r, _)| r),
+            Some(AdminRoute::AsyncApi)
+        );
+        assert_eq!(
+            router.match_route(&Method::GET, "/admin/asyncapi").map(|(r, _)| r),
+            Some(AdminRoute::AsyncApiUi)
+        );
+        assert_eq!(
+            router.match_route(&Method::GET, "/admin/asyncapi/").map(|(r, _)| r),
+            Some(AdminRoute::AsyncApiUi)
+        );
+        assert_eq!(
+            router.match_route(&Method::GET, "/admin/asyncapi.html").map(|(r, _)| r),
+            Some(AdminRoute::AsyncApiUi)
+        );
+
         // Unknown
         assert_eq!(router.match_route(&Method::GET, "/admin/api/unknown"), None);
     }
@@ -462,6 +504,10 @@ mod tests {
         assert_eq!(
             router.match_route(&Method::GET, "/spectra-admin/api/v1/status").map(|(r, _)| r),
             Some(AdminRoute::Status)
+        );
+        assert_eq!(
+            router.match_route(&Method::GET, "/spectra-admin/asyncapi").map(|(r, _)| r),
+            Some(AdminRoute::AsyncApiUi)
         );
     }
 }

@@ -1,0 +1,179 @@
+use chrono::{SecondsFormat, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::protocol::RequestInfo;
+
+pub const CLOUDEVENTS_SPEC_VERSION: &str = "1.0";
+pub const DEFAULT_CLOUDEVENTS_SOURCE: &str = "/spectragql";
+pub const CLOUDEVENTS_CONTENT_TYPE: &str = "application/cloudevents+json";
+
+/// Standard CloudEvents 1.0 JSON structured envelope with HLC and GraphQL extension attributes.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudEvent<T = serde_json::Value> {
+    pub specversion: String,
+    pub id: String,
+    pub source: String,
+    pub r#type: String,
+    pub time: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub datacontenttype: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hlc: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<T>,
+    // Backwards compatibility with consumers expecting requestId at root
+    #[serde(rename = "requestId", default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+}
+
+impl<T> CloudEvent<T> {
+    pub fn new(
+        id: impl Into<String>,
+        source: impl Into<String>,
+        event_type: impl Into<String>,
+        time: impl Into<String>,
+        hlc: Option<String>,
+        operation: Option<String>,
+        data: Option<T>,
+    ) -> Self {
+        let id_str = id.into();
+        Self {
+            specversion: CLOUDEVENTS_SPEC_VERSION.to_string(),
+            id: id_str.clone(),
+            source: source.into(),
+            r#type: event_type.into(),
+            time: time.into(),
+            datacontenttype: Some(CLOUDEVENTS_CONTENT_TYPE.to_string()),
+            hlc,
+            operation,
+            data,
+            request_id: Some(id_str),
+        }
+    }
+}
+
+impl CloudEvent<serde_json::Value> {
+    /// Constructs a CloudEvent 1.0 envelope from a sanitized RequestInfo.
+    pub fn from_request_info(request_info: &RequestInfo) -> Self {
+        let id_str = request_info.request_id.to_string();
+        let hlc_str = request_info.hlc.to_compact_string();
+        let op_name = request_info
+            .gql
+            .as_ref()
+            .and_then(|g| g.operation_name.as_deref())
+            .or_else(|| {
+                request_info
+                    .gql
+                    .as_ref()
+                    .and_then(|g| g.root_fields.first().map(|s| s.as_str()))
+            })
+            .unwrap_or_else(|| {
+                request_info
+                    .http
+                    .uri
+                    .path()
+                    .trim_start_matches('/')
+                    .split('/')
+                    .next()
+                    .unwrap_or("unknown")
+            });
+
+        let event_type = format!("io.spectragql.command.{}", op_name.to_lowercase());
+        let time_str = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+
+        let data = if let Some(gql) = &request_info.gql {
+            gql.json_body().clone()
+        } else if let Some(raw) = &request_info.raw_request_body {
+            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(raw) {
+                v
+            } else {
+                serde_json::Value::String(String::from_utf8_lossy(raw).to_string())
+            }
+        } else {
+            serde_json::Value::Null
+        };
+
+        Self {
+            specversion: CLOUDEVENTS_SPEC_VERSION.to_string(),
+            id: id_str.clone(),
+            source: DEFAULT_CLOUDEVENTS_SOURCE.to_string(),
+            r#type: event_type,
+            time: time_str,
+            datacontenttype: Some(CLOUDEVENTS_CONTENT_TYPE.to_string()),
+            hlc: Some(hlc_str),
+            operation: Some(op_name.to_string()),
+            data: Some(data),
+            request_id: Some(id_str),
+        }
+    }
+
+    /// Returns standard CloudEvents binary transport headers as key-value string pairs.
+    pub fn binary_headers(&self) -> Vec<(&'static str, String)> {
+        let mut headers = vec![
+            ("ce-specversion", self.specversion.clone()),
+            ("ce-id", self.id.clone()),
+            ("ce-source", self.source.clone()),
+            ("ce-type", self.r#type.clone()),
+            ("ce-time", self.time.clone()),
+            ("content-type", CLOUDEVENTS_CONTENT_TYPE.to_string()),
+        ];
+        if let Some(h) = &self.hlc {
+            headers.push(("ce-hlc", h.clone()));
+        }
+        if let Some(op) = &self.operation {
+            headers.push(("ce-operation", op.clone()));
+        }
+        headers
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http::Request;
+    use crate::core::clock::HlcClock;
+    use crate::protocol::GraphQLRequestInfo;
+
+    #[test]
+    fn test_cloudevent_creation_and_headers() {
+        let (request_id, hlc) = HlcClock::global().now_uuidv7();
+        let req = Request::builder()
+            .uri("/graphql")
+            .method("POST")
+            .body(())
+            .unwrap();
+        let (parts, _) = req.into_parts();
+        let mut info = RequestInfo::new(request_id, hlc, parts);
+
+        let gql_info = GraphQLRequestInfo::new(
+            r#"{"query": "mutation recordVote { recordVote }", "operationName": "recordVote", "variables": {"candidateId": "cand-123"}}"#,
+        );
+        info.gql = Some(gql_info);
+
+        let ce = CloudEvent::from_request_info(&info);
+        assert_eq!(ce.specversion, "1.0");
+        assert_eq!(ce.id, request_id.to_string());
+        assert_eq!(ce.r#type, "io.spectragql.command.recordvote");
+        assert_eq!(ce.operation.as_deref(), Some("recordVote"));
+        assert_eq!(ce.data.as_ref().unwrap()["variables"]["candidateId"], "cand-123");
+        assert_eq!(ce.request_id.as_deref(), Some(request_id.to_string().as_str()));
+
+        let headers = ce.binary_headers();
+        assert!(headers.iter().any(|(k, v)| *k == "ce-id" && v == &request_id.to_string()));
+        assert!(headers.iter().any(|(k, v)| *k == "ce-type" && v == "io.spectragql.command.recordvote"));
+        assert!(headers.iter().any(|(k, v)| *k == "ce-specversion" && v == "1.0"));
+        assert!(headers.iter().any(|(k, _)| *k == "ce-hlc"));
+
+        // JSON roundtrip check
+        let json_str = serde_json::to_string(&ce).expect("Failed to serialize CloudEvent");
+        let parsed: serde_json::Value = serde_json::from_str(&json_str).expect("Failed to parse JSON");
+        assert_eq!(parsed["specversion"], "1.0");
+        assert_eq!(parsed["id"], request_id.to_string());
+        assert_eq!(parsed["requestId"], request_id.to_string());
+        assert_eq!(parsed["type"], "io.spectragql.command.recordvote");
+        assert_eq!(parsed["data"]["variables"]["candidateId"], "cand-123");
+    }
+}

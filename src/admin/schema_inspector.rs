@@ -206,6 +206,7 @@ fn chrono_or_simple_timestamp() -> String {
 #[derive(Clone)]
 pub struct SchemaInspector {
     cached_coverage: Arc<RwLock<Option<AdminSchemaCoverageResponse>>>,
+    cached_introspection: Arc<RwLock<Option<serde_json::Value>>>,
     http_client: reqwest::Client,
 }
 
@@ -213,6 +214,7 @@ impl SchemaInspector {
     pub fn new() -> Self {
         SchemaInspector {
             cached_coverage: Arc::new(RwLock::new(None)),
+            cached_introspection: Arc::new(RwLock::new(None)),
             http_client: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(4))
                 .build()
@@ -227,7 +229,7 @@ impl SchemaInspector {
         routes: &HashMap<String, SpectraRouteConfig>,
     ) -> Result<AdminSchemaCoverageResponse, String> {
         let query = serde_json::json!({
-            "query": "query SpectraIntrospection { __schema { mutationType { fields { name description } } } }"
+            "query": "query SpectraIntrospection { __schema { mutationType { fields { name description args { name description defaultValue type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } } } types { kind name description enumValues { name description } inputFields { name description defaultValue type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } } } }"
         });
         let query_bytes = serde_json::to_vec(&query).map_err(|e| e.to_string())?;
 
@@ -261,6 +263,9 @@ impl SchemaInspector {
         let mut guard = self.cached_coverage.write().await;
         *guard = Some(coverage.clone());
 
+        let mut intro_guard = self.cached_introspection.write().await;
+        *intro_guard = Some(json_body);
+
         Ok(coverage)
     }
 
@@ -273,6 +278,17 @@ impl SchemaInspector {
     pub async fn set_coverage(&self, coverage: AdminSchemaCoverageResponse) {
         let mut guard = self.cached_coverage.write().await;
         *guard = Some(coverage);
+    }
+
+    /// Returns cached introspection JSON if available.
+    pub async fn get_introspection(&self) -> Option<serde_json::Value> {
+        self.cached_introspection.read().await.clone()
+    }
+
+    /// Updates cached introspection directly (useful for tests and synthetic schema feeds).
+    pub async fn set_introspection(&self, introspection: serde_json::Value) {
+        let mut guard = self.cached_introspection.write().await;
+        *guard = Some(introspection);
     }
 }
 

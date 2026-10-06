@@ -205,6 +205,50 @@ impl NatsDispatch {
         log::debug!("write_to_nats successfully published to subject: {}", subject);
         Ok(())
     }
+
+    async fn write_to_nats_with_headers(
+        &self,
+        subject: &str,
+        headers: async_nats::HeaderMap,
+        data: bytes::Bytes,
+    ) -> pingora::Result<()> {
+        let jetstream = match self.get_jetstream().await {
+            Ok(js) => js,
+            Err(e) => {
+                log::error!("write_to_nats connect/init error: {}", e);
+                return Err(pingora::Error::explain(
+                    pingora::ErrorType::ConnectError,
+                    format!("NATS connect error: {}", e),
+                ));
+            }
+        };
+
+        let ack = match jetstream
+            .publish_with_headers(subject.to_string(), headers, data)
+            .await
+        {
+            Ok(ack) => ack,
+            Err(e) => {
+                log::error!("write_to_nats publish error: {}", e);
+                self.evict_client();
+                return Err(pingora::Error::explain(
+                    pingora::ErrorType::WriteError,
+                    format!("NATS publish error: {}", e),
+                ));
+            }
+        };
+
+        if let Err(e) = ack.await {
+            log::error!("write_to_nats ack error: {} on subject: {}", e, subject);
+            return Err(pingora::Error::explain(
+                pingora::ErrorType::WriteError,
+                format!("NATS ack error: {}", e),
+            ));
+        }
+
+        log::debug!("write_to_nats successfully published with headers to subject: {}", subject);
+        Ok(())
+    }
 }
 
 #[async_trait::async_trait]
@@ -227,10 +271,26 @@ impl DispatchHandler for NatsDispatch {
 
     async fn dispatch_request_info(&self, request_info: &RequestInfo) -> pingora::Result<()> {
         log::info!("NatsDispatch.dispatch {}", request_info);
-        let payload = crate::telemetry::sink::JsonEventEncoder.encode_request(request_info)?;
+        let ce = crate::protocol::CloudEvent::from_request_info(request_info);
+        let payload = serde_json::to_vec(&ce).map_err(|e| {
+            pingora::Error::explain(
+                pingora::ErrorType::Custom("SerializationError"),
+                format!("CloudEvent serialization error: {}", e),
+            )
+        })?;
         let subject = self.get_dispatch_topic(request_info);
         log::info!("dispatch operation_info: {}", subject);
-        self.publish(&subject, &payload).await
+
+        let mut headers = async_nats::HeaderMap::new();
+        for (k, v) in ce.binary_headers() {
+            if let Ok(name) = k.parse::<async_nats::header::HeaderName>() {
+                if let Ok(val) = v.parse::<async_nats::header::HeaderValue>() {
+                    headers.insert(name, val);
+                }
+            }
+        }
+
+        self.write_to_nats_with_headers(&subject, headers, bytes::Bytes::from(payload)).await
     }
 
     async fn dispatch_response_info(

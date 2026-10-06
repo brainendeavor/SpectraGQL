@@ -1,3 +1,4 @@
+pub mod cloudevents;
 pub mod decoder;
 pub mod error;
 pub mod gql_request;
@@ -8,6 +9,7 @@ pub mod response_body;
 pub mod response_info;
 pub mod typestate;
 
+pub use cloudevents::CloudEvent;
 pub use decoder::{GraphQLDecoder, HttpDecoder, ProtocolDecoder, RequestDecoder};
 pub use error::{GraphQLError, GraphQLErrorLocation, GraphQLErrorResponse};
 pub use gql_request::{GraphQLOperationType, GraphQLRequestInfo};

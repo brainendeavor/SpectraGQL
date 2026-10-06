@@ -87,24 +87,38 @@ impl DispatchHandler for RedisStreamsDispatch {
 
     async fn dispatch_request_info(&self, request_info: &RequestInfo) -> pingora::Result<()> {
         log::info!("RedisStreamsDispatch.dispatch {}", request_info);
-        let payload_bytes = crate::telemetry::sink::JsonEventEncoder.encode_request(request_info)?;
+        let ce = crate::protocol::CloudEvent::from_request_info(request_info);
+        let payload_bytes = serde_json::to_vec(&ce).map_err(|e| {
+            pingora::Error::explain(
+                pingora::ErrorType::Custom("SerializationError"),
+                format!("CloudEvent serialization error: {}", e),
+            )
+        })?;
         let payload = String::from_utf8_lossy(&payload_bytes);
         let topic = self.get_dispatch_topic(request_info);
         let stream = self.stream_key(&topic);
-        let req_id_str = request_info.request_id.to_string();
-        let hlc_str = request_info.hlc.to_compact_string();
-        let op_name = request_info
-            .gql
-            .as_ref()
-            .and_then(|g| g.operation_name.as_deref())
-            .unwrap_or("unknown");
+        let req_id_str = ce.id.clone();
+        let hlc_str = ce.hlc.clone().unwrap_or_default();
+        let op_name = ce.operation.clone().unwrap_or_else(|| "unknown".to_string());
+        let event_type = ce.r#type.clone();
+        let time_str = ce.time.clone();
 
         let fields = [
+            ("ce_specversion", "1.0"),
+            ("ce_id", req_id_str.as_str()),
+            ("ce_source", ce.source.as_str()),
+            ("ce_type", event_type.as_str()),
+            ("ce_time", time_str.as_str()),
+            ("ce_hlc", hlc_str.as_str()),
+            ("ce_operation", op_name.as_str()),
+            ("content_type", "application/cloudevents+json"),
+            // Legacy backwards-compatibility fields:
             ("event_type", "Command"),
             ("request_id", req_id_str.as_str()),
             ("hlc", hlc_str.as_str()),
-            ("operation", op_name),
+            ("operation", op_name.as_str()),
             ("payload", payload.as_ref()),
+            ("data", payload.as_ref()),
         ];
 
         self.write_to_stream(&stream, &fields).await
