@@ -88,12 +88,11 @@ impl ServiceTokenRegistry {
             }
 
             // Check application scoping:
-            // If the token is scoped to an application, requests targeting another app are rejected.
+            // If the token is scoped to an application, requests without a matching app_id are rejected.
             if let Some(ref scoped_app) = entry.app_id {
-                if let Some(req_app) = req_app_id {
-                    if !scoped_app.eq_ignore_ascii_case(req_app) {
-                        return None;
-                    }
+                match req_app_id {
+                    Some(req_app) if scoped_app.eq_ignore_ascii_case(req_app) => {}
+                    _ => return None,
                 }
             }
 
@@ -245,16 +244,18 @@ mod tests {
         assert_eq!(claims.tenant_id, Some("coeval".to_string()));
         assert!(claims.roles.contains(&"service_account".to_string()));
 
-        // 3. Authenticate against mismatched app -> None
+        // 3. Authenticate against mismatched app or missing app header -> None
         let wrong_app = registry.authenticate_scoped(&secret, Some("other_app"), "generateDailyBilling");
         assert!(wrong_app.is_none(), "Expected token scoped to 'coeval' to be rejected for 'other_app'");
+        let missing_app = registry.authenticate_scoped(&secret, None, "generateDailyBilling");
+        assert!(missing_app.is_none(), "Expected app-scoped token to be rejected when req_app_id is None");
 
         // 4. Authenticate unpermitted operation -> None
-        let unpermitted = registry.authenticate(&secret, "dropDatabase");
+        let unpermitted = registry.authenticate_scoped(&secret, Some("coeval"), "dropDatabase");
         assert!(unpermitted.is_none(), "Expected unpermitted operation to be rejected");
 
         // 5. Authenticate with invalid secret -> None
-        assert!(registry.authenticate("invalid_secret", "generateDailyBilling").is_none());
+        assert!(registry.authenticate_scoped("invalid_secret", Some("coeval"), "generateDailyBilling").is_none());
 
         // 6. Instant Revocation
         let revoked = registry.revoke_token(&config.id);
@@ -262,7 +263,7 @@ mod tests {
 
         // 7. Verify immediately rejected after revocation
         assert!(
-            registry.authenticate(&secret, "generateDailyBilling").is_none(),
+            registry.authenticate_scoped(&secret, Some("coeval"), "generateDailyBilling").is_none(),
             "Expected revoked token to fail authentication immediately"
         );
 

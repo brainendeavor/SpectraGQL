@@ -405,6 +405,11 @@ impl RbacRequestInterceptor {
         self
     }
 
+    pub fn with_cache_ttl(mut self, ttl: Duration) -> Self {
+        self.cache_ttl = ttl;
+        self
+    }
+
     pub fn with_provider(mut self, provider: AuthProvider) -> Self {
         self.provider = Some(provider);
         self
@@ -459,14 +464,30 @@ impl RbacRequestInterceptor {
         let raw_json = provider.verify_jwt(token)?;
         let claims = extract_claims_from_json(&raw_json, &self.claims_mapping);
 
-        // 3. Write into L1 cache
-        {
+        // 3. Bound L1 cache TTL by the token's own `exp` claim (+ 60s clock skew leeway) if present
+        const JWT_CLOCK_SKEW_LEEWAY_SECS: i64 = 60;
+        let effective_ttl = if let Some(exp) = raw_json.get("exp").and_then(|v| v.as_i64()) {
+            let now_epoch = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let remaining_secs = exp.saturating_add(JWT_CLOCK_SKEW_LEEWAY_SECS).saturating_sub(now_epoch);
+            if remaining_secs <= 0 {
+                Duration::from_secs(0)
+            } else {
+                self.cache_ttl.min(Duration::from_secs(remaining_secs as u64))
+            }
+        } else {
+            self.cache_ttl
+        };
+
+        if !effective_ttl.is_zero() {
             let mut cache = self.l1_cache.lock();
             cache.put(
                 token.to_string(),
                 CachedAuth {
                     claims: claims.clone(),
-                    expires_at: now + self.cache_ttl,
+                    expires_at: now + effective_ttl,
                 },
             );
         }
@@ -488,6 +509,13 @@ impl RequestInterceptor for RbacRequestInterceptor {
         parts: &mut http::request::Parts,
         _body: &str,
     ) -> InterceptorVerdict {
+        // Defense-in-depth: unconditionally strip client-supplied identity headers
+        // to prevent upstream privilege escalation or tenant spoofing on unauthenticated
+        // or partial-claim requests.
+        parts.headers.remove("x-user-id");
+        parts.headers.remove("x-tenant-id");
+        parts.headers.remove("x-user-roles");
+
         let op_name = ctx.operation_name.as_deref().unwrap_or("");
 
         // 1. Exempt public / unauthenticated operations
@@ -633,21 +661,36 @@ impl RequestInterceptor for RbacRequestInterceptor {
     }
 }
 
+/// Resolves a claim value from a JSON object, supporting both exact top-level keys
+/// (e.g. URL-namespaced OIDC claims) and dot-separated nested object paths (e.g. "realm_access.roles").
+fn resolve_json_path<'a>(json: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
+    if let Some(direct) = json.get(path) {
+        return Some(direct);
+    }
+    if path.contains('.') {
+        let mut current = json;
+        for segment in path.split('.') {
+            current = current.get(segment)?;
+        }
+        return Some(current);
+    }
+    None
+}
+
 fn extract_claims_from_json(json: &serde_json::Value, mapping: &ClaimsMapping) -> AuthClaims {
-    let subject = json
-        .get(&mapping.subject_path)
+    let subject = resolve_json_path(json, &mapping.subject_path)
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
 
     let tenant_id = mapping
         .tenant_path
         .as_ref()
-        .and_then(|p| json.get(p))
+        .and_then(|p| resolve_json_path(json, p))
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
 
     let mut roles = Vec::new();
-    if let Some(val) = json.get(&mapping.roles_path) {
+    if let Some(val) = resolve_json_path(json, &mapping.roles_path) {
         if let Some(arr) = val.as_array() {
             for item in arr {
                 if let Some(s) = item.as_str() {
@@ -655,18 +698,24 @@ fn extract_claims_from_json(json: &serde_json::Value, mapping: &ClaimsMapping) -
                 }
             }
         } else if let Some(s) = val.as_str() {
-            roles.push(s.to_string());
+            for token in s.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()) {
+                roles.push(token.to_string());
+            }
         }
     }
 
     let mut permissions = Vec::new();
     if let Some(p) = &mapping.permissions_path {
-        if let Some(val) = json.get(p) {
+        if let Some(val) = resolve_json_path(json, p) {
             if let Some(arr) = val.as_array() {
                 for item in arr {
                     if let Some(s) = item.as_str() {
                         permissions.push(s.to_string());
                     }
+                }
+            } else if let Some(s) = val.as_str() {
+                for token in s.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()) {
+                    permissions.push(token.to_string());
                 }
             }
         }
@@ -696,15 +745,23 @@ fn decode_json_b64url(s: &str) -> Result<serde_json::Value, String> {
 /// Converts raw RSA modulus 'n' and exponent 'e' into standard PKCS#1 DER format.
 fn rsa_components_to_der(n: &[u8], e: &[u8]) -> Vec<u8> {
     fn encode_der_integer(bytes: &[u8]) -> Vec<u8> {
+        // Strip non-minimal leading zero bytes from big-endian JWK input
+        let first_nonzero = bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len());
+        let trimmed = if first_nonzero == bytes.len() {
+            &[0u8][..]
+        } else {
+            &bytes[first_nonzero..]
+        };
+
         let mut out = Vec::new();
         out.push(0x02); // INTEGER tag
-        let needs_leading_zero = !bytes.is_empty() && (bytes[0] & 0x80) != 0;
-        let len = bytes.len() + if needs_leading_zero { 1 } else { 0 };
+        let needs_leading_zero = !trimmed.is_empty() && (trimmed[0] & 0x80) != 0;
+        let len = trimmed.len() + if needs_leading_zero { 1 } else { 0 };
         encode_der_length(&mut out, len);
         if needs_leading_zero {
             out.push(0x00);
         }
-        out.extend_from_slice(bytes);
+        out.extend_from_slice(trimmed);
         out
     }
 
@@ -1081,6 +1138,161 @@ mod tests {
         let (mut parts5, _) = req5.into_parts();
         let verdict5 = rbac.intercept_request(&mut ctx5, &mut parts5, "{}");
         assert!(matches!(verdict5, InterceptorVerdict::Reject(_)), "Expected cross-app token to be rejected");
+
+        // Omitted app header on app-scoped token -> Denied
+        let mut ctx6 = InterceptorContext::new(uuid::Uuid::now_v7(), crate::core::clock::HlcTimestamp::new(0, 0));
+        ctx6.operation_name = Some("generateDailyBilling".to_string());
+        ctx6.operation_type = Some(GraphQLOperationType::Mutation);
+
+        let req6 = http::Request::builder()
+            .header("Authorization", format!("Bearer {}", scoped_secret))
+            .body(())
+            .unwrap();
+        let (mut parts6, _) = req6.into_parts();
+        let verdict6 = rbac.intercept_request(&mut ctx6, &mut parts6, "{}");
+        assert!(matches!(verdict6, InterceptorVerdict::Reject(_)), "Expected app-scoped token without app header to be rejected");
+    }
+
+    #[test]
+    fn test_rbac_strips_spoofed_upstream_identity_headers() {
+        let secret = b"secret_header_spoof_test";
+        let provider = AuthProvider::hmac(secret);
+        let rbac = RbacRequestInterceptor::new()
+            .with_provider(provider)
+            .with_policies(PolicyMode::AllowAuthenticated, PolicyMode::PassAll)
+            .allow_unauthenticated("publicCatalog");
+
+        // 1. Unauthenticated operation with forged upstream identity headers -> headers MUST be stripped
+        let mut ctx = InterceptorContext::new(Uuid::now_v7(), HlcTimestamp::new(1000, 0))
+            .with_operation(Some("publicCatalog".to_string()), Some(GraphQLOperationType::Query));
+        let req = http::Request::builder()
+            .uri("/graphql")
+            .header("x-user-id", "spoofed_superadmin")
+            .header("x-tenant-id", "spoofed_victim_tenant")
+            .header("x-user-roles", "admin,root")
+            .body(())
+            .unwrap();
+        let (mut parts, _) = req.into_parts();
+
+        let verdict = rbac.intercept_request(&mut ctx, &mut parts, "");
+        assert!(matches!(verdict, InterceptorVerdict::Pass));
+        assert!(parts.headers.get("x-user-id").is_none(), "Spoofed x-user-id must be stripped");
+        assert!(parts.headers.get("x-tenant-id").is_none(), "Spoofed x-tenant-id must be stripped");
+        assert!(parts.headers.get("x-user-roles").is_none(), "Spoofed x-user-roles must be stripped");
+
+        // 2. Authenticated JWT without tenant_id -> forged x-tenant-id must be stripped while x-user-id is set from JWT
+        let header_b64 = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9";
+        let payload = serde_json::json!({
+            "sub": "legit_user_42",
+            "roles": ["member"],
+            "exp": 2500000000i64
+        });
+        let payload_b64 = URL_SAFE_NO_PAD.encode(payload.to_string().as_bytes());
+        let signing_input = format!("{}.{}", header_b64, payload_b64);
+        let key = hmac::Key::new(hmac::HMAC_SHA256, secret);
+        let tag = hmac::sign(&key, signing_input.as_bytes());
+        let token = format!("{}.{}", signing_input, URL_SAFE_NO_PAD.encode(tag.as_ref()));
+
+        let mut ctx2 = InterceptorContext::new(Uuid::now_v7(), HlcTimestamp::new(1000, 0))
+            .with_operation(Some("updateProfile".to_string()), Some(GraphQLOperationType::Mutation));
+        let req2 = http::Request::builder()
+            .uri("/graphql")
+            .header("authorization", format!("Bearer {}", token))
+            .header("x-user-id", "spoofed_other_user")
+            .header("x-tenant-id", "spoofed_victim_tenant")
+            .body(())
+            .unwrap();
+        let (mut parts2, _) = req2.into_parts();
+
+        let verdict2 = rbac.intercept_request(&mut ctx2, &mut parts2, "");
+        assert!(matches!(verdict2, InterceptorVerdict::Pass));
+        assert_eq!(parts2.headers.get("x-user-id").unwrap(), "legit_user_42");
+        assert!(parts2.headers.get("x-tenant-id").is_none(), "Spoofed x-tenant-id must not survive when JWT has no tenant_id");
+        assert_eq!(parts2.headers.get("x-user-roles").unwrap(), "member");
+    }
+
+    #[test]
+    fn test_rbac_nested_claims_mapping_and_oauth_scopes() {
+        let claims_json = serde_json::json!({
+            "user": { "id": "usr_nested_99" },
+            "org": { "tenant_id": "org_acme" },
+            "realm_access": { "roles": ["admin", "auditor"] },
+            "scope": "read:reports write:reports,delete:logs",
+            "https://example.com/claims/role": "literal_dot_role"
+        });
+
+        let mapping = ClaimsMapping {
+            subject_path: "user.id".to_string(),
+            tenant_path: Some("org.tenant_id".to_string()),
+            roles_path: "realm_access.roles".to_string(),
+            permissions_path: Some("scope".to_string()),
+        };
+
+        let extracted = extract_claims_from_json(&claims_json, &mapping);
+        assert_eq!(extracted.subject.as_deref(), Some("usr_nested_99"));
+        assert_eq!(extracted.tenant_id.as_deref(), Some("org_acme"));
+        assert_eq!(extracted.roles, vec!["admin", "auditor"]);
+        assert_eq!(extracted.permissions, vec!["read:reports", "write:reports", "delete:logs"]);
+
+        // Also verify literal top-level key containing dots takes precedence
+        let literal_mapping = ClaimsMapping {
+            subject_path: "user.id".to_string(),
+            tenant_path: None,
+            roles_path: "https://example.com/claims/role".to_string(),
+            permissions_path: None,
+        };
+        let extracted_literal = extract_claims_from_json(&claims_json, &literal_mapping);
+        assert_eq!(extracted_literal.roles, vec!["literal_dot_role"]);
+    }
+
+    #[test]
+    fn test_l1_cache_respects_short_jwt_exp() {
+        let secret = b"secret_l1_ttl_bound_test";
+        let provider = AuthProvider::hmac(secret);
+        let rbac = RbacRequestInterceptor::new()
+            .with_provider(provider)
+            .with_cache_ttl(Duration::from_secs(3600)); // 1 hour configured cache TTL
+
+        let now_epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+
+        // Token expired 50s ago -> only 10s of leeway remaining (much less than 3600s cache_ttl)
+        let header_b64 = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9";
+        let payload = serde_json::json!({
+            "sub": "usr_short_lived",
+            "roles": ["user"],
+            "exp": now_epoch - 50
+        });
+        let payload_b64 = URL_SAFE_NO_PAD.encode(payload.to_string().as_bytes());
+        let signing_input = format!("{}.{}", header_b64, payload_b64);
+        let key = hmac::Key::new(hmac::HMAC_SHA256, secret);
+        let tag = hmac::sign(&key, signing_input.as_bytes());
+        let token = format!("{}.{}", signing_input, URL_SAFE_NO_PAD.encode(tag.as_ref()));
+
+        assert!(rbac.resolve_claims_from_token(&token).is_ok());
+        let cache = rbac.l1_cache.lock();
+        let entry = cache.peek(&token).expect("Token should be cached");
+        let remaining_cache_ttl = entry.expires_at.saturating_duration_since(Instant::now());
+        assert!(
+            remaining_cache_ttl <= Duration::from_secs(15),
+            "L1 cache TTL ({:?}) must be bounded by token exp + leeway, not the 3600s max TTL",
+            remaining_cache_ttl
+        );
+    }
+
+    #[test]
+    fn test_rsa_components_to_der_leading_zero_normalization() {
+        // Same RSA modulus with and without non-minimal leading 0x00 padding must produce identical DER
+        let n_clean = vec![0x85, 0x01, 0x02, 0x03];
+        let n_padded = vec![0x00, 0x00, 0x85, 0x01, 0x02, 0x03];
+        let e_clean = vec![0x01, 0x00, 0x01];
+        let e_padded = vec![0x00, 0x01, 0x00, 0x01];
+
+        let der_clean = rsa_components_to_der(&n_clean, &e_clean);
+        let der_padded = rsa_components_to_der(&n_padded, &e_padded);
+        assert_eq!(der_clean, der_padded, "Leading zero padding in JWK components must normalize to identical minimal DER");
     }
 }
 
