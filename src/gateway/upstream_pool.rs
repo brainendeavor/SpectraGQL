@@ -1,17 +1,23 @@
 use crate::core::config::{HashKeySource, LoadBalancingAlgorithm, SpectraUpstreamConfig};
 use anyhow::{anyhow, Result};
 use arc_swap::ArcSwap;
-use pingora::lb::selection::{Consistent, RoundRobin};
+use pingora::lb::selection::{Consistent, Random, RoundRobin};
 use pingora::lb::{Backend, LoadBalancer};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+/// Maximum recursion depth when resolving hierarchical `Sharded` upstream pools.
+/// Protects against self-referential or cyclic shard configurations.
+const MAX_SHARD_DEPTH: usize = 8;
+
 /// A managed upstream pool of backend replica nodes supporting multiple load-balancing strategies:
 /// - Round-Robin (uniform distribution)
+/// - Random (uniform random selection)
 /// - Ketama Consistent Hashing (cache affinity)
-/// - Top-K Replica Spreading (hot-key mitigation)
+/// - Top-K Replica Spreading (hot-key mitigation with distinct backend guarantee)
 /// - Hierarchical Sharded Consistent Hashing (sharded replica sets)
 /// - Direct Single-Backend (zero overhead bypass)
 pub struct UpstreamPool {
@@ -28,6 +34,11 @@ enum UpstreamSelectorInner {
     Single(SocketAddr),
     RoundRobin {
         lb: Arc<LoadBalancer<RoundRobin>>,
+        backends: Vec<SocketAddr>,
+        counter: AtomicUsize,
+    },
+    Random {
+        lb: Arc<LoadBalancer<Random>>,
         backends: Vec<SocketAddr>,
         counter: AtomicUsize,
     },
@@ -105,11 +116,21 @@ impl UpstreamPool {
         }
 
         match config.algorithm {
-            LoadBalancingAlgorithm::RoundRobin | LoadBalancingAlgorithm::Random => {
+            LoadBalancingAlgorithm::RoundRobin => {
                 let lb = LoadBalancer::<RoundRobin>::try_from_iter(resolved_addrs.to_vec())
                     .map_err(|e| anyhow!("Failed to initialize RoundRobin load balancer for '{}': {}", config.name, e))?;
 
                 Ok(UpstreamSelectorInner::RoundRobin {
+                    lb: Arc::new(lb),
+                    backends: resolved_addrs.to_vec(),
+                    counter: AtomicUsize::new(0),
+                })
+            }
+            LoadBalancingAlgorithm::Random => {
+                let lb = LoadBalancer::<Random>::try_from_iter(resolved_addrs.to_vec())
+                    .map_err(|e| anyhow!("Failed to initialize Random load balancer for '{}': {}", config.name, e))?;
+
+                Ok(UpstreamSelectorInner::Random {
                     lb: Arc::new(lb),
                     backends: resolved_addrs.to_vec(),
                     counter: AtomicUsize::new(0),
@@ -139,6 +160,24 @@ impl UpstreamPool {
         hash_key: Option<&[u8]>,
         registry: Option<&HashMap<String, Arc<UpstreamPool>>>,
     ) -> Option<SocketAddr> {
+        self.select_with_depth(hash_key, registry, 0)
+    }
+
+    fn select_with_depth(
+        &self,
+        hash_key: Option<&[u8]>,
+        registry: Option<&HashMap<String, Arc<UpstreamPool>>>,
+        depth: usize,
+    ) -> Option<SocketAddr> {
+        if depth >= MAX_SHARD_DEPTH {
+            log::warn!(
+                "Upstream pool '{}' exceeded max shard recursion depth ({}); cycle detected",
+                self.name,
+                MAX_SHARD_DEPTH
+            );
+            return None;
+        }
+
         let selector = self.selector.load();
         match selector.as_ref() {
             UpstreamSelectorInner::Single(addr) => Some(*addr),
@@ -147,13 +186,24 @@ impl UpstreamPool {
                 if backends.is_empty() {
                     return None;
                 }
-                // Try Pingora's native selector first
                 if let Some(backend) = lb.select(b"", 256) {
                     if let Some(addr) = backend_to_socket_addr(&backend) {
                         return Some(addr);
                     }
                 }
-                // Lock-free atomic fallback across backends
+                let idx = counter.fetch_add(1, Ordering::Relaxed) % backends.len();
+                Some(backends[idx])
+            }
+
+            UpstreamSelectorInner::Random { lb, backends, counter } => {
+                if backends.is_empty() {
+                    return None;
+                }
+                if let Some(backend) = lb.select(b"", 256) {
+                    if let Some(addr) = backend_to_socket_addr(&backend) {
+                        return Some(addr);
+                    }
+                }
                 let idx = counter.fetch_add(1, Ordering::Relaxed) % backends.len();
                 Some(backends[idx])
             }
@@ -169,31 +219,63 @@ impl UpstreamPool {
                 }
 
                 let effective_key = hash_key.unwrap_or(b"");
+                // If no hash key is present on the request, fall back to lock-free round-robin
+                // rather than pinning 100% of unkeyed traffic onto the single `b""` ring node.
+                if effective_key.is_empty() {
+                    let idx = spread_counter.fetch_add(1, Ordering::Relaxed) % backends.len();
+                    return Some(backends[idx]);
+                }
 
-                // Hot-Key Mitigation: Top-K Replica Spreading
+                // Normalize keys longer than 64 bytes via stack-allocated SHA-256 digest
+                // so long headers (e.g. JWTs sharing a 126-byte prefix) never collide due to truncation.
+                let mut digest_buf = [0u8; 32];
+                let normalized_key: &[u8] = if effective_key.len() > 64 {
+                    let digest = Sha256::digest(effective_key);
+                    digest_buf.copy_from_slice(&digest);
+                    &digest_buf
+                } else {
+                    effective_key
+                };
+
+                // Hot-Key Mitigation: Top-K Replica Spreading across strictly distinct physical backends
                 if let Some(k) = spread {
                     if *k > 1 && backends.len() > 1 {
-                        let spread_limit = (*k).min(backends.len());
-                        let spread_idx = (spread_counter.fetch_add(1, Ordering::Relaxed) % spread_limit) as u8;
+                        let spread_limit = (*k).min(backends.len()).min(8);
+                        let target_slot = spread_counter.fetch_add(1, Ordering::Relaxed) % spread_limit;
 
-                        // Zero-allocation stack buffer combining key and spread index
-                        let mut combined_buf = [0u8; 128];
-                        let key_len = effective_key.len().min(126);
-                        combined_buf[..key_len].copy_from_slice(&effective_key[..key_len]);
+                        let mut distinct = [backends[0]; 8];
+                        let mut distinct_len = 0usize;
+
+                        let mut combined_buf = [0u8; 68];
+                        let key_len = normalized_key.len().min(64);
+                        combined_buf[..key_len].copy_from_slice(&normalized_key[..key_len]);
                         combined_buf[key_len] = b':';
-                        combined_buf[key_len + 1] = spread_idx;
-                        let salt_slice = &combined_buf[..key_len + 2];
 
-                        if let Some(backend) = lb.select(salt_slice, 256) {
-                            if let Some(addr) = backend_to_socket_addr(&backend) {
-                                return Some(addr);
+                        for probe_idx in 0..16u8 {
+                            combined_buf[key_len + 1] = probe_idx;
+                            let salt_slice = &combined_buf[..key_len + 2];
+                            if let Some(backend) = lb.select(salt_slice, 256) {
+                                if let Some(addr) = backend_to_socket_addr(&backend) {
+                                    if !distinct[..distinct_len].contains(&addr) {
+                                        if distinct_len == target_slot {
+                                            return Some(addr);
+                                        }
+                                        distinct[distinct_len] = addr;
+                                        distinct_len += 1;
+                                    }
+                                }
                             }
                         }
+
+                        // Deterministic fallback if ring probes yielded fewer than `target_slot + 1` distinct nodes
+                        let primary = distinct[0];
+                        let primary_idx = backends.iter().position(|&b| b == primary).unwrap_or(0);
+                        return Some(backends[(primary_idx + target_slot) % backends.len()]);
                     }
                 }
 
                 // Standard Consistent Hashing
-                if let Some(backend) = lb.select(effective_key, 256) {
+                if let Some(backend) = lb.select(normalized_key, 256) {
                     if let Some(addr) = backend_to_socket_addr(&backend) {
                         return Some(addr);
                     }
@@ -211,8 +293,17 @@ impl UpstreamPool {
                     return None;
                 }
                 let effective_key = hash_key.unwrap_or(b"");
+                let mut digest_buf = [0u8; 32];
+                let normalized_key: &[u8] = if effective_key.len() > 64 {
+                    let digest = Sha256::digest(effective_key);
+                    digest_buf.copy_from_slice(&digest);
+                    &digest_buf
+                } else {
+                    effective_key
+                };
+
                 // Select virtual backend from shard Ketama ring
-                let selected_shard_idx = if let Some(backend) = shard_ring.select(effective_key, 256) {
+                let selected_shard_idx = if let Some(backend) = shard_ring.select(normalized_key, 256) {
                     if let Some(addr) = backend_to_socket_addr(&backend) {
                         // Extract index from 127.100.x.y
                         if let SocketAddr::V4(v4) = addr {
@@ -231,10 +322,10 @@ impl UpstreamPool {
 
                 let target_shard_name = &shard_names[selected_shard_idx];
 
-                // Route through target shard pool
+                // Route through target shard pool with cycle depth protection
                 if let Some(reg) = registry {
                     if let Some(shard_pool) = reg.get(target_shard_name) {
-                        return shard_pool.select(hash_key, Some(reg));
+                        return shard_pool.select_with_depth(hash_key, Some(reg), depth + 1);
                     }
                 }
 
@@ -260,6 +351,7 @@ impl UpstreamPool {
         match selector.as_ref() {
             UpstreamSelectorInner::Single(addr) => vec![*addr],
             UpstreamSelectorInner::RoundRobin { backends, .. } => backends.clone(),
+            UpstreamSelectorInner::Random { backends, .. } => backends.clone(),
             UpstreamSelectorInner::Consistent { backends, .. } => backends.clone(),
             UpstreamSelectorInner::Sharded { .. } => Vec::new(),
             UpstreamSelectorInner::Empty => Vec::new(),
@@ -291,13 +383,19 @@ pub fn extract_hash_key<'a>(
     match source {
         HashKeySource::Header(name) => headers
             .get(name.as_str())
-            .map(|v| std::borrow::Cow::Borrowed(v.as_bytes())),
+            .map(|v| v.as_bytes())
+            .filter(|b| !b.is_empty())
+            .map(std::borrow::Cow::Borrowed),
         HashKeySource::ClientIp => client_ip.map(|ip| {
             let s = ip.ip().to_string();
             std::borrow::Cow::Owned(s.into_bytes())
         }),
-        HashKeySource::OperationName => operation_name.map(|op| std::borrow::Cow::Borrowed(op.as_bytes())),
-        HashKeySource::AppId => app_id.map(|app| std::borrow::Cow::Borrowed(app.as_bytes())),
+        HashKeySource::OperationName => operation_name
+            .filter(|op| !op.is_empty())
+            .map(|op| std::borrow::Cow::Borrowed(op.as_bytes())),
+        HashKeySource::AppId => app_id
+            .filter(|app| !app.is_empty())
+            .map(|app| std::borrow::Cow::Borrowed(app.as_bytes())),
     }
 }
 

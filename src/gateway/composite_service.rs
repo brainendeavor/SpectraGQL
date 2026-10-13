@@ -145,103 +145,113 @@ impl DynamicGatewayState {
 
         for (name, target) in targets.iter() {
             let prev_addr = prev_upstreams.get(name).cloned();
+            let pool_opt = current_state.upstream_pools.get(name);
+            let pool_targets: Vec<String> = pool_opt
+                .map(|p| p.targets())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| vec![target.clone()]);
+
             use std::net::ToSocketAddrs;
-            match target.to_socket_addrs() {
-                Ok(iter) => {
-                    let new_addrs: Vec<std::net::SocketAddr> = iter.collect();
-                    if let Some(new_addr) = new_addrs.first().copied() {
-                        let is_changed = prev_addr.map(|a| a != new_addr).unwrap_or(true);
-                        if is_changed {
-                            changed_count += 1;
-                            log::info!(
-                                "DNS rescan: upstream '{}' ({}) updated from {:?} to {:?}",
-                                name,
-                                target,
-                                prev_addr,
-                                new_addrs
-                            );
-                        }
-                        new_upstreams.insert(name.clone(), new_addr);
-
-                        if let Some(pool) = current_state.upstream_pools.get(name) {
-                            let dummy_cfg = SpectraUpstreamConfig {
-                                name: pool.name.clone(),
-                                description: None,
-                                addr: target.clone(),
-                                addrs: vec![],
-                                algorithm: pool.algorithm,
-                                hash_key: pool.hash_key_source.clone(),
-                                replica_spread: pool.replica_spread,
-                                shards: pool.shards.clone(),
-                            };
-                            let _ = pool.update_backends(&dummy_cfg, &new_addrs);
-                        }
-
-                        let pool = current_state.upstream_pools.get(name);
-                        let backends_str = pool
-                            .map(|p| p.backends().into_iter().map(|a| a.to_string()).collect())
-                            .unwrap_or_else(|| new_addrs.iter().map(|a| a.to_string()).collect());
-                        let algo_str = pool.map(|p| format!("{:?}", p.algorithm));
-
-                        upstream_entries.push(crate::admin::api::AdminDnsUpstreamEntry {
-                            name: name.clone(),
-                            target: target.clone(),
-                            current_addr: new_addr.to_string(),
-                            previous_addr: prev_addr.map(|a| a.to_string()),
-                            changed: is_changed,
-                            backends: backends_str,
-                            algorithm: algo_str,
-                        });
-                    } else {
-                        log::warn!(
-                            "DNS rescan: no addresses resolved for upstream '{}' ({})",
-                            name,
-                            target
-                        );
-                        if let Some(pa) = prev_addr {
-                            let pool = current_state.upstream_pools.get(name);
-                            let backends_str = pool
-                                .map(|p| p.backends().into_iter().map(|a| a.to_string()).collect())
-                                .unwrap_or_else(|| vec![pa.to_string()]);
-                            let algo_str = pool.map(|p| format!("{:?}", p.algorithm));
-
-                            upstream_entries.push(crate::admin::api::AdminDnsUpstreamEntry {
-                                name: name.clone(),
-                                target: target.clone(),
-                                current_addr: pa.to_string(),
-                                previous_addr: Some(pa.to_string()),
-                                changed: false,
-                                backends: backends_str,
-                                algorithm: algo_str,
-                            });
-                        }
-                    }
+            let mut new_addrs: Vec<std::net::SocketAddr> = Vec::new();
+            let mut last_err = None;
+            for tgt in &pool_targets {
+                match tgt.to_socket_addrs() {
+                    Ok(iter) => new_addrs.extend(iter),
+                    Err(e) => last_err = Some(e),
                 }
-                Err(err) => {
-                    log::warn!(
-                        "DNS rescan: failed to resolve upstream '{}' ({}): {}. Retaining previous address {:?}",
-                        name,
-                        target,
-                        err,
-                        prev_addr
-                    );
-                    if let Some(pa) = prev_addr {
-                        let pool = current_state.upstream_pools.get(name);
-                        let backends_str = pool
-                            .map(|p| p.backends().into_iter().map(|a| a.to_string()).collect())
-                            .unwrap_or_else(|| vec![pa.to_string()]);
-                        let algo_str = pool.map(|p| format!("{:?}", p.algorithm));
+            }
 
-                        upstream_entries.push(crate::admin::api::AdminDnsUpstreamEntry {
-                            name: name.clone(),
-                            target: target.clone(),
-                            current_addr: pa.to_string(),
-                            previous_addr: Some(pa.to_string()),
-                            changed: false,
-                            backends: backends_str,
-                            algorithm: algo_str,
-                        });
+            if !new_addrs.is_empty() {
+                if let Some(new_addr) = new_addrs.first().copied() {
+                    let prev_backends = pool_opt.map(|p| p.backends()).unwrap_or_default();
+                    let is_changed = prev_addr.map(|a| a != new_addr).unwrap_or(true)
+                        || (!prev_backends.is_empty() && prev_backends != new_addrs);
+                    if is_changed {
+                        changed_count += 1;
+                        log::info!(
+                            "DNS rescan: upstream '{}' ({:?}) updated from {:?} to {:?}",
+                            name,
+                            pool_targets,
+                            prev_addr,
+                            new_addrs
+                        );
                     }
+                    new_upstreams.insert(name.clone(), new_addr);
+
+                    if let Some(pool) = pool_opt {
+                        let dummy_cfg = SpectraUpstreamConfig {
+                            name: pool.name.clone(),
+                            description: None,
+                            addr: target.clone(),
+                            addrs: pool_targets.clone(),
+                            algorithm: pool.algorithm,
+                            hash_key: pool.hash_key_source.clone(),
+                            replica_spread: pool.replica_spread,
+                            shards: pool.shards.clone(),
+                        };
+                        let _ = pool.update_backends(&dummy_cfg, &new_addrs);
+                    }
+
+                    let backends_str = pool_opt
+                        .map(|p| p.backends().into_iter().map(|a| a.to_string()).collect())
+                        .unwrap_or_else(|| new_addrs.iter().map(|a| a.to_string()).collect());
+                    let algo_str = pool_opt.map(|p| format!("{:?}", p.algorithm));
+
+                    upstream_entries.push(crate::admin::api::AdminDnsUpstreamEntry {
+                        name: name.clone(),
+                        target: target.clone(),
+                        current_addr: new_addr.to_string(),
+                        previous_addr: prev_addr.map(|a| a.to_string()),
+                        changed: is_changed,
+                        backends: backends_str,
+                        algorithm: algo_str,
+                    });
+                }
+            } else if let Some(err) = last_err {
+                log::warn!(
+                    "DNS rescan: failed to resolve upstream '{}' ({}): {}. Retaining previous address {:?}",
+                    name,
+                    target,
+                    err,
+                    prev_addr
+                );
+                if let Some(pa) = prev_addr {
+                    let backends_str = pool_opt
+                        .map(|p| p.backends().into_iter().map(|a| a.to_string()).collect())
+                        .unwrap_or_else(|| vec![pa.to_string()]);
+                    let algo_str = pool_opt.map(|p| format!("{:?}", p.algorithm));
+
+                    upstream_entries.push(crate::admin::api::AdminDnsUpstreamEntry {
+                        name: name.clone(),
+                        target: target.clone(),
+                        current_addr: pa.to_string(),
+                        previous_addr: Some(pa.to_string()),
+                        changed: false,
+                        backends: backends_str,
+                        algorithm: algo_str,
+                    });
+                }
+            } else {
+                log::warn!(
+                    "DNS rescan: no addresses resolved for upstream '{}' ({})",
+                    name,
+                    target
+                );
+                if let Some(pa) = prev_addr {
+                    let backends_str = pool_opt
+                        .map(|p| p.backends().into_iter().map(|a| a.to_string()).collect())
+                        .unwrap_or_else(|| vec![pa.to_string()]);
+                    let algo_str = pool_opt.map(|p| format!("{:?}", p.algorithm));
+
+                    upstream_entries.push(crate::admin::api::AdminDnsUpstreamEntry {
+                        name: name.clone(),
+                        target: target.clone(),
+                        current_addr: pa.to_string(),
+                        previous_addr: Some(pa.to_string()),
+                        changed: false,
+                        backends: backends_str,
+                        algorithm: algo_str,
+                    });
                 }
             }
         }

@@ -154,13 +154,10 @@ async fn test_top_k_replica_spread_mitigation() {
         chosen_nodes.insert(node);
     }
 
-    assert!(
-        chosen_nodes.len() <= 2,
-        "Traffic must be bound to at most 2 nodes (replica_spread = 2)"
-    );
-    assert!(
-        !chosen_nodes.is_empty(),
-        "At least one node must have received traffic"
+    assert_eq!(
+        chosen_nodes.len(),
+        2,
+        "Traffic must spread across strictly 2 distinct nodes (replica_spread = 2)"
     );
 }
 
@@ -260,6 +257,7 @@ fn test_hash_key_extraction_sources() {
     let mut headers = http::HeaderMap::new();
     headers.insert("x-tenant-id", "tenant-12345".parse().unwrap());
     headers.insert("authorization", "Bearer token-xyz".parse().unwrap());
+    headers.insert("x-empty", "".parse().unwrap());
 
     let client_sock: SocketAddr = "192.168.1.100:54321".parse().unwrap();
 
@@ -267,6 +265,10 @@ fn test_hash_key_extraction_sources() {
     let source_header = HashKeySource::Header("x-tenant-id".to_string());
     let key = extract_hash_key(&source_header, &headers, Some(&client_sock), None, None);
     assert_eq!(key.as_deref(), Some(b"tenant-12345" as &[u8]));
+
+    // Empty header should return None
+    let source_empty = HashKeySource::Header("x-empty".to_string());
+    assert!(extract_hash_key(&source_empty, &headers, Some(&client_sock), None, None).is_none());
 
     // 2. Client IP extraction
     let source_ip = HashKeySource::ClientIp;
@@ -277,9 +279,210 @@ fn test_hash_key_extraction_sources() {
     let source_op = HashKeySource::OperationName;
     let key_op = extract_hash_key(&source_op, &headers, Some(&client_sock), Some("GetCatalog"), None);
     assert_eq!(key_op.as_deref(), Some(b"GetCatalog" as &[u8]));
+    assert!(extract_hash_key(&source_op, &headers, Some(&client_sock), Some(""), None).is_none());
 
     // 4. App ID extraction
     let source_app = HashKeySource::AppId;
     let key_app = extract_hash_key(&source_app, &headers, Some(&client_sock), None, Some("app-ecommerce"));
     assert_eq!(key_app.as_deref(), Some(b"app-ecommerce" as &[u8]));
+}
+
+#[test]
+fn test_sharded_pool_cycle_protection() {
+    // 1. Self-referential shard pool: shard_self -> ["shard_self"]
+    let self_cfg = SpectraUpstreamConfig {
+        name: "shard_self".to_string(),
+        description: None,
+        addr: String::new(),
+        addrs: vec![],
+        algorithm: LoadBalancingAlgorithm::ShardedConsistent,
+        hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
+        replica_spread: None,
+        shards: vec!["shard_self".to_string()],
+    };
+    let self_pool = Arc::new(UpstreamPool::new(&self_cfg, &[]).unwrap());
+
+    // 2. Mutually cyclic shard pools: shard_a -> ["shard_b"], shard_b -> ["shard_a"]
+    let cfg_a = SpectraUpstreamConfig {
+        name: "shard_a".to_string(),
+        description: None,
+        addr: String::new(),
+        addrs: vec![],
+        algorithm: LoadBalancingAlgorithm::ShardedConsistent,
+        hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
+        replica_spread: None,
+        shards: vec!["shard_b".to_string()],
+    };
+    let cfg_b = SpectraUpstreamConfig {
+        name: "shard_b".to_string(),
+        description: None,
+        addr: String::new(),
+        addrs: vec![],
+        algorithm: LoadBalancingAlgorithm::ShardedConsistent,
+        hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
+        replica_spread: None,
+        shards: vec!["shard_a".to_string()],
+    };
+    let pool_a = Arc::new(UpstreamPool::new(&cfg_a, &[]).unwrap());
+    let pool_b = Arc::new(UpstreamPool::new(&cfg_b, &[]).unwrap());
+
+    let mut registry = HashMap::new();
+    registry.insert("shard_self".to_string(), self_pool.clone());
+    registry.insert("shard_a".to_string(), pool_a.clone());
+    registry.insert("shard_b".to_string(), pool_b);
+
+    // Both must safely terminate and return None instead of overflowing the stack
+    assert_eq!(self_pool.select(Some(b"tenant-1"), Some(&registry)), None);
+    assert_eq!(pool_a.select(Some(b"tenant-1"), Some(&registry)), None);
+}
+
+#[test]
+fn test_top_k_distinct_backends_and_long_jwt_keys() {
+    let addrs: Vec<SocketAddr> = (4101..=4108)
+        .map(|port| format!("127.0.0.1:{}", port).parse().unwrap())
+        .collect();
+
+    let cfg = SpectraUpstreamConfig {
+        name: "jwt_spread_pool".to_string(),
+        description: None,
+        addr: String::new(),
+        addrs: addrs.iter().map(|a| a.to_string()).collect(),
+        algorithm: LoadBalancingAlgorithm::Consistent,
+        hash_key: Some(HashKeySource::Header("authorization".to_string())),
+        replica_spread: Some(3),
+        shards: vec![],
+    };
+
+    let pool = UpstreamPool::new(&cfg, &addrs).unwrap();
+
+    // Test 20 different 512-byte keys that share the exact same 400-byte prefix (simulating long JWTs)
+    let shared_prefix = "Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.".repeat(10); // 440 bytes
+    let mut all_primary_nodes = std::collections::HashSet::new();
+
+    for user_idx in 0..20 {
+        let long_jwt = format!("{}signature_suffix_user_{:04}", shared_prefix, user_idx);
+        let mut user_nodes = std::collections::HashSet::new();
+        for _ in 0..12 {
+            let selected = pool.select(Some(long_jwt.as_bytes()), None).unwrap();
+            user_nodes.insert(selected);
+            all_primary_nodes.insert(selected);
+        }
+        // Every single user with replica_spread = 3 MUST hit strictly 3 distinct physical backends!
+        assert_eq!(
+            user_nodes.len(),
+            3,
+            "User {} with replica_spread=3 must route across strictly 3 distinct backends",
+            user_idx
+        );
+    }
+
+    // Across 20 distinct long-JWT users, more than 3 total backends must be utilized
+    // (proving long keys were not truncated to the shared 440-byte prefix)
+    assert!(
+        all_primary_nodes.len() > 3,
+        "Long keys sharing a 440-byte prefix must not collide due to truncation"
+    );
+}
+
+#[test]
+fn test_consistent_pool_unkeyed_traffic_round_robin_fallback() {
+    let a1: SocketAddr = "127.0.0.1:4201".parse().unwrap();
+    let a2: SocketAddr = "127.0.0.1:4202".parse().unwrap();
+    let a3: SocketAddr = "127.0.0.1:4203".parse().unwrap();
+
+    let cfg = SpectraUpstreamConfig {
+        name: "consistent_unkeyed".to_string(),
+        description: None,
+        addr: String::new(),
+        addrs: vec![a1.to_string(), a2.to_string(), a3.to_string()],
+        algorithm: LoadBalancingAlgorithm::Consistent,
+        hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
+        replica_spread: None,
+        shards: vec![],
+    };
+
+    let pool = UpstreamPool::new(&cfg, &[a1, a2, a3]).unwrap();
+
+    // Unkeyed requests (hash_key = None) must distribute evenly across all 3 backends
+    let mut counts = HashMap::new();
+    for _ in 0..30 {
+        let selected = pool.select(None, None).unwrap();
+        *counts.entry(selected).or_insert(0) += 1;
+    }
+    assert_eq!(counts.len(), 3, "Unkeyed traffic in Consistent pool must distribute across all 3 backends");
+    assert_eq!(*counts.get(&a1).unwrap(), 10);
+    assert_eq!(*counts.get(&a2).unwrap(), 10);
+    assert_eq!(*counts.get(&a3).unwrap(), 10);
+}
+
+#[test]
+fn test_dns_rescan_preserves_multi_address_pool_backends() {
+    let toml_str = r#"
+bind_addr = "0.0.0.0:8000"
+
+[upstream]
+name = "default"
+addrs = ["127.0.0.1:4001", "127.0.0.1:4002", "127.0.0.1:4003"]
+algorithm = "round_robin"
+
+[dns]
+enabled = true
+interval_secs = 10
+
+[dispatch]
+method = "nats"
+addr = "127.0.0.1:4222"
+name = "default"
+"#;
+
+    let cfg = SpectraConfig::from_toml_str(toml_str).unwrap();
+    let state = spectragql::gateway::DynamicGatewayState::new_from_config(&cfg, toml_str.to_string(), 1).unwrap();
+    let dynamic_state = Arc::new(arc_swap::ArcSwap::from_pointee(state));
+
+    // Before rescan: 3 backends in default pool
+    assert_eq!(
+        dynamic_state.load().upstream_pools.get("default").unwrap().backends().len(),
+        3
+    );
+
+    // Run DNS rescan
+    let rescan = spectragql::gateway::DynamicGatewayState::rescan_dns(&dynamic_state).unwrap();
+    assert_eq!(rescan.status, "success");
+
+    // After rescan: all 3 backends and targets must still be preserved!
+    let pool_after = dynamic_state.load().upstream_pools.get("default").unwrap().clone();
+    assert_eq!(
+        pool_after.backends().len(),
+        3,
+        "DNS rescan must preserve all 3 configured backends in multi-address pool"
+    );
+    assert_eq!(pool_after.targets().len(), 3);
+}
+
+#[test]
+fn test_random_load_balancing_distribution() {
+    let a1: SocketAddr = "127.0.0.1:4301".parse().unwrap();
+    let a2: SocketAddr = "127.0.0.1:4302".parse().unwrap();
+    let a3: SocketAddr = "127.0.0.1:4303".parse().unwrap();
+
+    let cfg = SpectraUpstreamConfig {
+        name: "random_pool".to_string(),
+        description: None,
+        addr: String::new(),
+        addrs: vec![a1.to_string(), a2.to_string(), a3.to_string()],
+        algorithm: LoadBalancingAlgorithm::Random,
+        hash_key: None,
+        replica_spread: None,
+        shards: vec![],
+    };
+
+    let pool = UpstreamPool::new(&cfg, &[a1, a2, a3]).unwrap();
+    assert_eq!(pool.backends().len(), 3);
+
+    let mut chosen = std::collections::HashSet::new();
+    for _ in 0..100 {
+        let addr = pool.select(None, None).unwrap();
+        chosen.insert(addr);
+    }
+    assert_eq!(chosen.len(), 3, "Random load balancer should hit all 3 backends over 100 selections");
 }
