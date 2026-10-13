@@ -289,12 +289,12 @@ pub fn generate_asyncapi_document(
     sorted_routes.sort_by_key(|(name, _)| (*name).clone());
 
     for (route_name, route) in sorted_routes {
-        // Only Mode B (AsyncEdgeCommand / AsyncCommandReceipt) routes produce asynchronous broker events
-        if route.mode != ExecutionStrategy::AsyncCommandReceipt {
+        // Only enabled Mode B (AsyncEdgeCommand / AsyncCommandReceipt) routes produce asynchronous broker events
+        if !route.enabled || route.mode != ExecutionStrategy::AsyncCommandReceipt {
             continue;
         }
 
-        let op_name = &route.operation;
+        let op_name = route.operation.trim();
         if op_name.is_empty() {
             continue;
         }
@@ -615,6 +615,9 @@ fn resolve_introspection_type(
             // Register input object schema in components if not present
             if !schemas_out.contains_key(&schema_id) {
                 if let Some(type_def) = types_map.get(name) {
+                    // Insert sentinel placeholder first to prevent infinite recursion on self-referential InputObjects
+                    schemas_out.insert(schema_id.clone(), json!({ "type": "object" }));
+
                     let mut properties = serde_json::Map::new();
                     let mut required = Vec::new();
 
@@ -734,6 +737,7 @@ pub fn extract_schemas_from_introspection(
 fn resolve_cst_type(
     ty: &apollo_parser::cst::Type,
     input_types: &HashMap<String, apollo_parser::cst::InputObjectTypeDefinition>,
+    enum_types: &HashMap<String, Vec<String>>,
     schemas_out: &mut BTreeMap<String, Value>,
 ) -> (Value, bool) {
     use apollo_parser::cst::Type;
@@ -741,11 +745,11 @@ fn resolve_cst_type(
         Type::NonNullType(nn) => {
             if let Some(named) = nn.named_type() {
                 let name = named.name().map(|n| n.text().to_string()).unwrap_or_default();
-                let schema = resolve_cst_named_type(&name, input_types, schemas_out);
+                let schema = resolve_cst_named_type(&name, input_types, enum_types, schemas_out);
                 (schema, true)
             } else if let Some(list) = nn.list_type() {
                 if let Some(inner) = list.ty() {
-                    let (item_schema, _) = resolve_cst_type(&inner, input_types, schemas_out);
+                    let (item_schema, _) = resolve_cst_type(&inner, input_types, enum_types, schemas_out);
                     (json!({ "type": "array", "items": item_schema }), true)
                 } else {
                     (json!({ "type": "array" }), true)
@@ -756,7 +760,7 @@ fn resolve_cst_type(
         }
         Type::ListType(list) => {
             if let Some(inner) = list.ty() {
-                let (item_schema, _) = resolve_cst_type(&inner, input_types, schemas_out);
+                let (item_schema, _) = resolve_cst_type(&inner, input_types, enum_types, schemas_out);
                 (json!({ "type": "array", "items": item_schema }), false)
             } else {
                 (json!({ "type": "array" }), false)
@@ -764,21 +768,25 @@ fn resolve_cst_type(
         }
         Type::NamedType(named) => {
             let name = named.name().map(|n| n.text().to_string()).unwrap_or_default();
-            let schema = resolve_cst_named_type(&name, input_types, schemas_out);
+            let schema = resolve_cst_named_type(&name, input_types, enum_types, schemas_out);
             (schema, false)
         }
     }
 }
 
-/// Helper for named CST types (scalars or input objects)
+/// Helper for named CST types (scalars, enums, or input objects)
 fn resolve_cst_named_type(
     name: &str,
     input_types: &HashMap<String, apollo_parser::cst::InputObjectTypeDefinition>,
+    enum_types: &HashMap<String, Vec<String>>,
     schemas_out: &mut BTreeMap<String, Value>,
 ) -> Value {
     if let Some(input_def) = input_types.get(name) {
         let schema_id = to_pascal_case(name);
         if !schemas_out.contains_key(&schema_id) {
+            // Insert sentinel placeholder first to prevent infinite recursion on self-referential InputObjects
+            schemas_out.insert(schema_id.clone(), json!({ "type": "object" }));
+
             let mut properties = serde_json::Map::new();
             let mut required = Vec::new();
 
@@ -787,7 +795,7 @@ fn resolve_cst_named_type(
                     if let Some(arg_name) = input_val.name() {
                         let arg_str = arg_name.text().to_string();
                         if let Some(arg_type) = input_val.ty() {
-                            let (schema, is_req) = resolve_cst_type(&arg_type, input_types, schemas_out);
+                            let (schema, is_req) = resolve_cst_type(&arg_type, input_types, enum_types, schemas_out);
                             properties.insert(arg_str.clone(), schema);
                             if is_req {
                                 required.push(Value::from(arg_str));
@@ -809,6 +817,12 @@ fn resolve_cst_named_type(
             schemas_out.insert(schema_id.clone(), input_schema);
         }
         json!({ "$ref": format!("#/components/schemas/{}", schema_id) })
+    } else if let Some(variants) = enum_types.get(name) {
+        if !variants.is_empty() {
+            json!({ "type": "string", "enum": variants })
+        } else {
+            json!({ "type": "string" })
+        }
     } else {
         scalar_to_json_schema(name)
     }
@@ -826,64 +840,107 @@ pub fn extract_schemas_from_sdl(
     let ast = parser.parse();
     let doc = ast.document();
 
-    // 1. Index input object definitions
+    // 1. Index input object and enum definitions
     let mut input_types = HashMap::new();
+    let mut enum_types: HashMap<String, Vec<String>> = HashMap::new();
     for def in doc.definitions() {
-        if let Definition::InputObjectTypeDefinition(input) = &def {
-            if let Some(name) = input.name() {
-                input_types.insert(name.text().to_string(), input.clone());
+        match &def {
+            Definition::InputObjectTypeDefinition(input) => {
+                if let Some(name) = input.name() {
+                    input_types.insert(name.text().to_string(), input.clone());
+                }
             }
-        }
-    }
-
-    // 2. Locate Mutation object definition
-    for def in doc.definitions() {
-        if let Definition::ObjectTypeDefinition(obj) = def {
-            let is_mutation = obj
-                .name()
-                .map(|n| n.text().eq_ignore_ascii_case("Mutation"))
-                .unwrap_or(false);
-
-            if is_mutation {
-                if let Some(fields_def) = obj.fields_definition() {
-                    for field in fields_def.field_definitions() {
-                        let field_name = match field.name() {
-                            Some(n) => n.text().to_string(),
-                            None => continue,
-                        };
-
-                        let mut properties = serde_json::Map::new();
-                        let mut required = Vec::new();
-
-                        if let Some(args_def) = field.arguments_definition() {
-                            for arg in args_def.input_value_definitions() {
-                                if let Some(arg_name) = arg.name() {
-                                    let arg_str = arg_name.text().to_string();
-                                    if let Some(arg_type) = arg.ty() {
-                                        let (arg_schema, is_req) =
-                                            resolve_cst_type(&arg_type, &input_types, schemas_out);
-                                        properties.insert(arg_str.clone(), arg_schema);
-                                        if is_req {
-                                            required.push(Value::from(arg_str));
-                                        }
-                                    }
+            Definition::EnumTypeDefinition(enum_def) => {
+                if let Some(name) = enum_def.name() {
+                    let mut values = Vec::new();
+                    if let Some(vals_def) = enum_def.enum_values_definition() {
+                        for val in vals_def.enum_value_definitions() {
+                            if let Some(ev) = val.enum_value() {
+                                if let Some(n) = ev.name() {
+                                    values.push(n.text().to_string());
                                 }
                             }
                         }
-
-                        let mut data_schema = json!({
-                            "type": "object",
-                            "properties": properties
-                        });
-                        if !required.is_empty() {
-                            if let Some(obj) = data_schema.as_object_mut() {
-                                obj.insert("required".to_string(), Value::Array(required));
+                    }
+                    enum_types.entry(name.text().to_string()).or_default().extend(values);
+                }
+            }
+            Definition::EnumTypeExtension(enum_ext) => {
+                if let Some(name) = enum_ext.name() {
+                    let mut values = Vec::new();
+                    if let Some(vals_def) = enum_ext.enum_values_definition() {
+                        for val in vals_def.enum_value_definitions() {
+                            if let Some(ev) = val.enum_value() {
+                                if let Some(n) = ev.name() {
+                                    values.push(n.text().to_string());
+                                }
                             }
                         }
+                    }
+                    enum_types.entry(name.text().to_string()).or_default().extend(values);
+                }
+            }
+            _ => {}
+        }
+    }
 
-                        result.insert(field_name, data_schema);
+    // 2. Locate Mutation object definition & extensions
+    for def in doc.definitions() {
+        let fields_def_opt = match def {
+            Definition::ObjectTypeDefinition(obj) => {
+                let is_mutation = obj
+                    .name()
+                    .map(|n| n.text().eq_ignore_ascii_case("Mutation"))
+                    .unwrap_or(false);
+                if is_mutation { obj.fields_definition() } else { None }
+            }
+            Definition::ObjectTypeExtension(ext) => {
+                let is_mutation = ext
+                    .name()
+                    .map(|n| n.text().eq_ignore_ascii_case("Mutation"))
+                    .unwrap_or(false);
+                if is_mutation { ext.fields_definition() } else { None }
+            }
+            _ => None,
+        };
+
+        if let Some(fields_def) = fields_def_opt {
+            for field in fields_def.field_definitions() {
+                let field_name = match field.name() {
+                    Some(n) => n.text().to_string(),
+                    None => continue,
+                };
+
+                let mut properties = serde_json::Map::new();
+                let mut required = Vec::new();
+
+                if let Some(args_def) = field.arguments_definition() {
+                    for arg in args_def.input_value_definitions() {
+                        if let Some(arg_name) = arg.name() {
+                            let arg_str = arg_name.text().to_string();
+                            if let Some(arg_type) = arg.ty() {
+                                let (arg_schema, is_req) =
+                                    resolve_cst_type(&arg_type, &input_types, &enum_types, schemas_out);
+                                properties.insert(arg_str.clone(), arg_schema);
+                                if is_req {
+                                    required.push(Value::from(arg_str));
+                                }
+                            }
+                        }
                     }
                 }
+
+                let mut data_schema = json!({
+                    "type": "object",
+                    "properties": properties
+                });
+                if !required.is_empty() {
+                    if let Some(obj) = data_schema.as_object_mut() {
+                        obj.insert("required".to_string(), Value::Array(required));
+                    }
+                }
+
+                result.insert(field_name, data_schema);
             }
         }
     }
@@ -1071,5 +1128,161 @@ mod tests {
         assert_eq!(schemas["VoterProfileInput"]["properties"]["region"]["type"], "string");
         assert_eq!(schemas["VoterProfileInput"]["properties"]["age"]["type"], "integer");
         assert_eq!(schemas["VoterProfileInput"]["required"], json!(["region"]));
+    }
+
+    #[test]
+    fn test_asyncapi_recursive_input_object_no_stack_overflow() {
+        // 1. Self-referential and mutually recursive InputObjects in SDL
+        let sdl = r#"
+            input FilterInput {
+                field: String!
+                and: [FilterInput!]
+                not: FilterInput
+                group: FilterGroupInput
+            }
+
+            input FilterGroupInput {
+                root: FilterInput!
+            }
+
+            type Mutation {
+                archiveRecords(filter: FilterInput!): CommandReceipt!
+            }
+        "#;
+
+        let mut sdl_schemas = BTreeMap::new();
+        let mutation_schemas = extract_schemas_from_sdl(sdl, &mut sdl_schemas);
+        assert!(mutation_schemas.contains_key("archiveRecords"));
+        assert!(sdl_schemas.contains_key("FilterInput"));
+        assert!(sdl_schemas.contains_key("FilterGroupInput"));
+        assert_eq!(
+            sdl_schemas["FilterInput"]["properties"]["not"]["$ref"],
+            "#/components/schemas/FilterInput"
+        );
+        assert_eq!(
+            sdl_schemas["FilterInput"]["properties"]["and"]["items"]["$ref"],
+            "#/components/schemas/FilterInput"
+        );
+
+        // 2. Self-referential InputObject in Introspection JSON
+        let introspection_json = json!({
+            "data": {
+                "__schema": {
+                    "mutationType": {
+                        "fields": [
+                            {
+                                "name": "archiveRecords",
+                                "args": [
+                                    {
+                                        "name": "filter",
+                                        "type": {
+                                            "kind": "NON_NULL",
+                                            "ofType": { "kind": "INPUT_OBJECT", "name": "FilterInput" }
+                                        }
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    "types": [
+                        {
+                            "kind": "INPUT_OBJECT",
+                            "name": "FilterInput",
+                            "inputFields": [
+                                {
+                                    "name": "field",
+                                    "type": {
+                                        "kind": "NON_NULL",
+                                        "ofType": { "kind": "SCALAR", "name": "String" }
+                                    }
+                                },
+                                {
+                                    "name": "not",
+                                    "type": { "kind": "INPUT_OBJECT", "name": "FilterInput" }
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        });
+
+        let mut intro_schemas = BTreeMap::new();
+        let intro_mutations = extract_schemas_from_introspection(&introspection_json, &mut intro_schemas);
+        assert!(intro_mutations.contains_key("archiveRecords"));
+        assert!(intro_schemas.contains_key("FilterInput"));
+        assert_eq!(
+            intro_schemas["FilterInput"]["properties"]["not"]["$ref"],
+            "#/components/schemas/FilterInput"
+        );
+    }
+
+    #[test]
+    fn test_asyncapi_sdl_enums_and_mutation_extensions() {
+        let sdl = r#"
+            enum PriorityLevel {
+                LOW
+                MEDIUM
+                HIGH
+            }
+
+            extend enum PriorityLevel {
+                CRITICAL
+            }
+
+            type Mutation {
+                createTicket(title: String!, priority: PriorityLevel!): CommandReceipt!
+            }
+
+            extend type Mutation {
+                escalateTicket(ticketId: ID!, priority: PriorityLevel!): CommandReceipt!
+            }
+        "#;
+
+        let mut schemas = BTreeMap::new();
+        let mutation_schemas = extract_schemas_from_sdl(sdl, &mut schemas);
+
+        assert!(mutation_schemas.contains_key("createTicket"));
+        assert!(mutation_schemas.contains_key("escalateTicket"));
+
+        let priority_schema = &mutation_schemas["escalateTicket"]["properties"]["priority"];
+        assert_eq!(priority_schema["type"], "string");
+        assert_eq!(priority_schema["enum"], json!(["LOW", "MEDIUM", "HIGH", "CRITICAL"]));
+    }
+
+    #[test]
+    fn test_asyncapi_excludes_disabled_routes() {
+        let mut routes = HashMap::new();
+        routes.insert(
+            "enabled_route".to_string(),
+            SpectraRouteConfig {
+                operation: "activeMutation".to_string(),
+                mode: ExecutionStrategy::AsyncCommandReceipt,
+                enabled: true,
+                upstream: None,
+                receipt_status: "ACCEPTED".to_string(),
+                interceptors: vec![],
+                dispatch_policy: None,
+            },
+        );
+        routes.insert(
+            "disabled_deploy_route".to_string(),
+            SpectraRouteConfig {
+                operation: "deployFluxcell".to_string(),
+                mode: ExecutionStrategy::AsyncCommandReceipt,
+                enabled: false,
+                upstream: None,
+                receipt_status: "ACCEPTED".to_string(),
+                interceptors: vec![],
+                dispatch_policy: None,
+            },
+        );
+
+        let doc = generate_asyncapi_document(&routes, "nats", "localhost:4222", &[], None, None);
+        assert!(doc.channels.contains_key("mutationActiveMutation"));
+        assert!(
+            !doc.channels.contains_key("mutationDeployFluxcell"),
+            "Disabled route must not be exposed in AsyncAPI channels"
+        );
     }
 }

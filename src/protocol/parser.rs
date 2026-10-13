@@ -31,6 +31,7 @@ pub fn parse_graphql_operation_with_name(
     query_str: &str,
     target_op_name: Option<&str>,
 ) -> Result<ParsedGraphQLOperation> {
+    let target_op_name = target_op_name.map(|s| s.trim()).filter(|s| !s.is_empty());
     let parser = Parser::new(query_str);
     let ast = parser.parse();
 

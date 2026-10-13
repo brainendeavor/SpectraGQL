@@ -64,11 +64,13 @@ impl CloudEvent<serde_json::Value> {
             .gql
             .as_ref()
             .and_then(|g| g.operation_name.as_deref())
+            .filter(|s| !s.trim().is_empty())
             .or_else(|| {
                 request_info
                     .gql
                     .as_ref()
                     .and_then(|g| g.root_fields.first().map(|s| s.as_str()))
+                    .filter(|s| !s.trim().is_empty())
             })
             .unwrap_or_else(|| {
                 request_info
@@ -78,6 +80,7 @@ impl CloudEvent<serde_json::Value> {
                     .trim_start_matches('/')
                     .split('/')
                     .next()
+                    .filter(|s| !s.trim().is_empty())
                     .unwrap_or("unknown")
             });
 
@@ -175,5 +178,35 @@ mod tests {
         assert_eq!(parsed["requestId"], request_id.to_string());
         assert_eq!(parsed["type"], "io.spectragql.command.recordvote");
         assert_eq!(parsed["data"]["variables"]["candidateId"], "cand-123");
+    }
+
+    #[test]
+    fn test_cloudevent_empty_operation_and_root_path_fallback() {
+        use crate::protocol::{GraphQLDecoder, RequestDecoder};
+        let (request_id, hlc) = HlcClock::global().now_uuidv7();
+
+        // 1. Empty operationName ("") decoded via GraphQLDecoder should fall back to root_fields[0] ("submitOrder")
+        let req1 = Request::builder().uri("/graphql").method("POST").body(()).unwrap();
+        let (parts1, _) = req1.into_parts();
+        let decoder = GraphQLDecoder::new("Mutation");
+        let info1 = decoder
+            .decode_request(
+                request_id,
+                hlc,
+                parts1,
+                r#"{"query": "mutation { submitOrder(itemId: 1) { id } }", "operationName": ""}"#,
+            )
+            .expect("GraphQLDecoder must accept empty operationName string");
+        let ce1 = CloudEvent::from_request_info(&info1);
+        assert_eq!(ce1.operation.as_deref(), Some("submitOrder"));
+        assert_eq!(ce1.r#type, "io.spectragql.command.submitorder");
+
+        // 2. Non-GraphQL request on root path "/" should fall back to "unknown" (never empty string)
+        let req2 = Request::builder().uri("/").method("POST").body(()).unwrap();
+        let (parts2, _) = req2.into_parts();
+        let info2 = RequestInfo::new(request_id, hlc, parts2);
+        let ce2 = CloudEvent::from_request_info(&info2);
+        assert_eq!(ce2.operation.as_deref(), Some("unknown"));
+        assert_eq!(ce2.r#type, "io.spectragql.command.unknown");
     }
 }
