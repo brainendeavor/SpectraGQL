@@ -1,9 +1,11 @@
+pub mod cidr;
 pub mod clock;
 pub mod config;
 pub mod config_store;
 pub mod service_tokens;
 pub mod types;
 
+pub use cidr::{CidrAllowlist, CidrRule};
 pub use clock::{HlcClock, HlcTimestamp};
 pub use config::{
     HashKeySource, IdempotencyBackendType, InterceptorConfig, InterceptorStage, InterceptorType,
@@ -11,6 +13,7 @@ pub use config::{
     SpectraConfigStoreConfig, SpectraDispatchConfig, SpectraGqlConfig,
     SpectraIdempotencyConfig, SpectraModeAConfig, SpectraRestConfig, SpectraRouteConfig,
     SpectraSchedulerConfig, SpectraSubscriptionsConfig, SpectraUpstreamConfig, SpectraWasmConfig,
+    UpstreamAccessConfig, UpstreamAccessPolicy,
 };
 pub use config_store::{ConfigStore, ConfigStoreFactory, FileConfigStore, MemoryConfigStore, RedisConfigStore};
 #[cfg(feature = "postgres")]

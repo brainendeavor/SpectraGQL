@@ -1,17 +1,148 @@
-use crate::core::config::{HashKeySource, LoadBalancingAlgorithm, SpectraUpstreamConfig};
+use crate::core::cidr::CidrAllowlist;
+use crate::core::config::{
+    HashKeySource, LoadBalancingAlgorithm, SpectraUpstreamConfig, UpstreamAccessConfig,
+    UpstreamAccessPolicy,
+};
+use crate::interceptors::context::AuthClaims;
 use anyhow::{anyhow, Result};
 use arc_swap::ArcSwap;
 use pingora::lb::selection::{Consistent, Random, RoundRobin};
 use pingora::lb::{Backend, LoadBalancer};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 /// Maximum recursion depth when resolving hierarchical `Sharded` upstream pools.
 /// Protects against self-referential or cyclic shard configurations.
 const MAX_SHARD_DEPTH: usize = 8;
+
+/// Decision returned by evaluating an upstream pool's Zero-Trust access policy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpstreamAccessDecision {
+    Allow,
+    Audit {
+        reason: String,
+    },
+    Deny {
+        status_code: u16,
+        code: &'static str,
+        reason: String,
+    },
+}
+
+/// Pre-compiled Zero-Trust access policy attached to an `UpstreamPool`.
+/// When `UpstreamPool::access` is `None`, hot-path cost is a single `Option::is_none()` branch.
+#[derive(Clone, Debug)]
+pub struct CompiledUpstreamAccess {
+    pub policy: UpstreamAccessPolicy,
+    pub require_auth: bool,
+    pub allowed_roles: Vec<String>,
+    pub allowed_cidrs: CidrAllowlist,
+    pub attestation: bool,
+}
+
+impl CompiledUpstreamAccess {
+    pub fn compile(cfg: &UpstreamAccessConfig) -> Result<Self> {
+        let allowed_cidrs = CidrAllowlist::compile(&cfg.allowed_cidrs)?;
+        Ok(Self {
+            policy: cfg.policy,
+            require_auth: cfg.require_auth,
+            allowed_roles: cfg.allowed_roles.clone(),
+            allowed_cidrs,
+            attestation: cfg.attestation,
+        })
+    }
+
+    /// Evaluates CIDR, authentication, and role constraints for this upstream pool.
+    pub fn evaluate(
+        &self,
+        pool_name: &str,
+        client_ip: &IpAddr,
+        claims: Option<&AuthClaims>,
+    ) -> UpstreamAccessDecision {
+        if self.policy == UpstreamAccessPolicy::DenyAll {
+            return UpstreamAccessDecision::Deny {
+                status_code: 403,
+                code: "UPSTREAM_ACCESS_DENIED",
+                reason: format!("Upstream pool '{}' is locked down (deny_all)", pool_name),
+            };
+        }
+
+        // 1. Bitwise CIDR allowlist check
+        if !self.allowed_cidrs.is_empty() && !self.allowed_cidrs.matches(client_ip) {
+            let reason = format!(
+                "Client IP {} is not in allowed CIDRs for upstream '{}'",
+                client_ip, pool_name
+            );
+            return if self.policy == UpstreamAccessPolicy::AuditOnly {
+                UpstreamAccessDecision::Audit { reason }
+            } else {
+                UpstreamAccessDecision::Deny {
+                    status_code: 403,
+                    code: "UPSTREAM_CIDR_DENIED",
+                    reason,
+                }
+            };
+        }
+
+        // 2. Authentication requirement check
+        let auth_required = self.require_auth
+            || matches!(
+                self.policy,
+                UpstreamAccessPolicy::AllowAuthenticated | UpstreamAccessPolicy::DenyUnlisted
+            )
+            || !self.allowed_roles.is_empty();
+
+        if auth_required && claims.is_none() {
+            let reason = format!(
+                "Authentication required to access upstream '{}'",
+                pool_name
+            );
+            return if self.policy == UpstreamAccessPolicy::AuditOnly {
+                UpstreamAccessDecision::Audit { reason }
+            } else {
+                UpstreamAccessDecision::Deny {
+                    status_code: 401,
+                    code: "UPSTREAM_AUTH_REQUIRED",
+                    reason,
+                }
+            };
+        }
+
+        // 3. Role allowlist check
+        if !self.allowed_roles.is_empty() {
+            let has_role = claims.is_some_and(|c| {
+                c.roles.iter().any(|r| {
+                    r == "*"
+                        || self
+                            .allowed_roles
+                            .iter()
+                            .any(|allowed| allowed == "*" || allowed.eq_ignore_ascii_case(r))
+                })
+            });
+
+            if !has_role {
+                let reason = format!(
+                    "Caller lacks required role to access upstream '{}'",
+                    pool_name
+                );
+                return if self.policy == UpstreamAccessPolicy::AuditOnly {
+                    UpstreamAccessDecision::Audit { reason }
+                } else {
+                    UpstreamAccessDecision::Deny {
+                        status_code: 403,
+                        code: "UPSTREAM_ROLE_DENIED",
+                        reason,
+                    }
+                };
+            }
+        }
+
+        UpstreamAccessDecision::Allow
+    }
+}
 
 /// A managed upstream pool of backend replica nodes supporting multiple load-balancing strategies:
 /// - Round-Robin (uniform distribution)
@@ -20,12 +151,14 @@ const MAX_SHARD_DEPTH: usize = 8;
 /// - Top-K Replica Spreading (hot-key mitigation with distinct backend guarantee)
 /// - Hierarchical Sharded Consistent Hashing (sharded replica sets)
 /// - Direct Single-Backend (zero overhead bypass)
+/// - Optional Zero-Trust Access Guard (`CompiledUpstreamAccess`)
 pub struct UpstreamPool {
     pub name: String,
     pub algorithm: LoadBalancingAlgorithm,
     pub hash_key_source: Option<HashKeySource>,
     pub replica_spread: Option<usize>,
     pub shards: Vec<String>,
+    pub access: Option<CompiledUpstreamAccess>,
     pub targets: ArcSwap<Vec<String>>,
     selector: ArcSwap<UpstreamSelectorInner>,
 }
@@ -61,6 +194,10 @@ impl UpstreamPool {
     pub fn new(config: &SpectraUpstreamConfig, resolved_addrs: &[SocketAddr]) -> Result<Self> {
         let targets = config.all_target_addresses();
         let selector = Self::build_selector(config, resolved_addrs)?;
+        let access = match &config.access {
+            Some(a) => Some(CompiledUpstreamAccess::compile(a)?),
+            None => None,
+        };
 
         Ok(Self {
             name: config.name.clone(),
@@ -68,9 +205,108 @@ impl UpstreamPool {
             hash_key_source: config.hash_key.clone(),
             replica_spread: config.replica_spread,
             shards: config.shards.clone(),
+            access,
             targets: ArcSwap::new(Arc::new(targets)),
             selector: ArcSwap::new(Arc::new(selector)),
         })
+    }
+
+    /// Evaluates this pool's Zero-Trust access policy (and any resolved child shard pool's policy
+    /// for hierarchical `ShardedConsistent` pools, bounded by `MAX_SHARD_DEPTH`).
+    pub fn evaluate_access(
+        &self,
+        client_ip: &IpAddr,
+        claims: Option<&AuthClaims>,
+        hash_key: Option<&[u8]>,
+        all_pools: Option<&HashMap<String, Arc<UpstreamPool>>>,
+    ) -> UpstreamAccessDecision {
+        self.evaluate_access_with_depth(client_ip, claims, hash_key, all_pools, 0)
+    }
+
+    fn evaluate_access_with_depth(
+        &self,
+        client_ip: &IpAddr,
+        claims: Option<&AuthClaims>,
+        hash_key: Option<&[u8]>,
+        all_pools: Option<&HashMap<String, Arc<UpstreamPool>>>,
+        depth: usize,
+    ) -> UpstreamAccessDecision {
+        let mut audit_reason: Option<String> = None;
+
+        if let Some(ref access) = self.access {
+            match access.evaluate(&self.name, client_ip, claims) {
+                UpstreamAccessDecision::Allow => {}
+                UpstreamAccessDecision::Audit { reason } => {
+                    audit_reason = Some(reason);
+                }
+                deny @ UpstreamAccessDecision::Deny { .. } => return deny,
+            }
+        }
+
+        // Propagate enforcement to resolved child shard if sharded
+        if depth < MAX_SHARD_DEPTH {
+            let guard = self.selector.load();
+            if let UpstreamSelectorInner::Sharded {
+                shard_names,
+                shard_ring,
+            } = &**guard
+            {
+                if !shard_names.is_empty() {
+                    if let Some(pools) = all_pools {
+                        let effective_key = hash_key.unwrap_or(b"");
+                        let mut digest_buf = [0u8; 32];
+                        let normalized_key: &[u8] = if effective_key.len() > 64 {
+                            let digest = Sha256::digest(effective_key);
+                            digest_buf.copy_from_slice(&digest);
+                            &digest_buf
+                        } else {
+                            effective_key
+                        };
+
+                        let selected_shard_idx =
+                            if let Some(backend) = shard_ring.select(normalized_key, 256) {
+                                if let Some(SocketAddr::V4(v4)) = backend_to_socket_addr(&backend) {
+                                    let octets = v4.ip().octets();
+                                    let idx = ((octets[2] as usize) << 8) | (octets[3] as usize);
+                                    idx % shard_names.len()
+                                } else {
+                                    0
+                                }
+                            } else {
+                                0
+                            };
+
+                        if let Some(shard_name) = shard_names.get(selected_shard_idx) {
+                            if let Some(child_pool) = pools.get(shard_name) {
+                                match child_pool.evaluate_access_with_depth(
+                                    client_ip,
+                                    claims,
+                                    hash_key,
+                                    all_pools,
+                                    depth + 1,
+                                ) {
+                                    UpstreamAccessDecision::Allow => {}
+                                    UpstreamAccessDecision::Audit { reason } => {
+                                        if audit_reason.is_none() {
+                                            audit_reason = Some(reason);
+                                        }
+                                    }
+                                    deny @ UpstreamAccessDecision::Deny { .. } => {
+                                        return deny;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(reason) = audit_reason {
+            UpstreamAccessDecision::Audit { reason }
+        } else {
+            UpstreamAccessDecision::Allow
+        }
     }
 
     /// Builds the internal selector enum based on the configured algorithm and resolved addresses.
@@ -415,6 +651,7 @@ mod tests {
             hash_key: None,
             replica_spread: None,
             shards: vec![],
+            access: None,
         };
         let pool = UpstreamPool::new(&cfg, &[addr]).unwrap();
         assert_eq!(pool.select(None, None), Some(addr));
@@ -434,6 +671,7 @@ mod tests {
             hash_key: None,
             replica_spread: None,
             shards: vec![],
+            access: None,
         };
         let pool = UpstreamPool::new(&cfg, &[a1, a2, a3]).unwrap();
 
@@ -464,6 +702,7 @@ mod tests {
             hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
             replica_spread: None,
             shards: vec![],
+            access: None,
         };
         let pool = UpstreamPool::new(&cfg, &[a1, a2, a3]).unwrap();
 
@@ -500,6 +739,7 @@ mod tests {
             hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
             replica_spread: Some(2), // Spread over top 2 nodes
             shards: vec![],
+            access: None,
         };
         let pool = UpstreamPool::new(&cfg, &[a1, a2, a3, a4]).unwrap();
 
@@ -532,6 +772,7 @@ mod tests {
             hash_key: None,
             replica_spread: None,
             shards: vec![],
+            access: None,
         };
         let pool_a = Arc::new(UpstreamPool::new(&cfg_shard_a, &[a1, a2]).unwrap());
 
@@ -544,6 +785,7 @@ mod tests {
             hash_key: None,
             replica_spread: None,
             shards: vec![],
+            access: None,
         };
         let pool_b = Arc::new(UpstreamPool::new(&cfg_shard_b, &[b1, b2]).unwrap());
 
@@ -556,6 +798,7 @@ mod tests {
             hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
             replica_spread: None,
             shards: vec!["shard_a".to_string(), "shard_b".to_string()],
+            access: None,
         };
         let meta_pool = UpstreamPool::new(&cfg_meta, &[]).unwrap();
 

@@ -66,6 +66,7 @@ async fn test_multi_backend_round_robin_distribution() {
         hash_key: None,
         replica_spread: None,
         shards: vec![],
+        access: None,
     };
 
     let pool = UpstreamPool::new(&cfg, &[s1.addr, s2.addr, s3.addr]).unwrap();
@@ -97,6 +98,7 @@ async fn test_consistent_hashing_tenant_stickiness() {
         hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
         replica_spread: None,
         shards: vec![],
+        access: None,
     };
 
     let pool = UpstreamPool::new(&cfg, &[s1.addr, s2.addr, s3.addr]).unwrap();
@@ -142,6 +144,7 @@ async fn test_top_k_replica_spread_mitigation() {
         hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
         replica_spread: Some(2), // Spread over top 2 nodes
         shards: vec![],
+        access: None,
     };
 
     let pool = UpstreamPool::new(&cfg, &[s1.addr, s2.addr, s3.addr, s4.addr]).unwrap();
@@ -177,6 +180,7 @@ async fn test_sharded_consistent_hierarchical_routing() {
         hash_key: None,
         replica_spread: None,
         shards: vec![],
+        access: None,
     };
     let pool_s1 = Arc::new(UpstreamPool::new(&cfg_s1, &[s1_a.addr, s1_b.addr]).unwrap());
 
@@ -189,6 +193,7 @@ async fn test_sharded_consistent_hierarchical_routing() {
         hash_key: None,
         replica_spread: None,
         shards: vec![],
+        access: None,
     };
     let pool_s2 = Arc::new(UpstreamPool::new(&cfg_s2, &[s2_a.addr, s2_b.addr]).unwrap());
 
@@ -201,6 +206,7 @@ async fn test_sharded_consistent_hierarchical_routing() {
         hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
         replica_spread: None,
         shards: vec!["shard_us_east".to_string(), "shard_us_west".to_string()],
+        access: None,
     };
     let meta_pool = UpstreamPool::new(&meta_cfg, &[]).unwrap();
 
@@ -299,6 +305,7 @@ fn test_sharded_pool_cycle_protection() {
         hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
         replica_spread: None,
         shards: vec!["shard_self".to_string()],
+        access: None,
     };
     let self_pool = Arc::new(UpstreamPool::new(&self_cfg, &[]).unwrap());
 
@@ -312,6 +319,7 @@ fn test_sharded_pool_cycle_protection() {
         hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
         replica_spread: None,
         shards: vec!["shard_b".to_string()],
+        access: None,
     };
     let cfg_b = SpectraUpstreamConfig {
         name: "shard_b".to_string(),
@@ -322,6 +330,7 @@ fn test_sharded_pool_cycle_protection() {
         hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
         replica_spread: None,
         shards: vec!["shard_a".to_string()],
+        access: None,
     };
     let pool_a = Arc::new(UpstreamPool::new(&cfg_a, &[]).unwrap());
     let pool_b = Arc::new(UpstreamPool::new(&cfg_b, &[]).unwrap());
@@ -351,6 +360,7 @@ fn test_top_k_distinct_backends_and_long_jwt_keys() {
         hash_key: Some(HashKeySource::Header("authorization".to_string())),
         replica_spread: Some(3),
         shards: vec![],
+        access: None,
     };
 
     let pool = UpstreamPool::new(&cfg, &addrs).unwrap();
@@ -399,6 +409,7 @@ fn test_consistent_pool_unkeyed_traffic_round_robin_fallback() {
         hash_key: Some(HashKeySource::Header("x-tenant-id".to_string())),
         replica_spread: None,
         shards: vec![],
+        access: None,
     };
 
     let pool = UpstreamPool::new(&cfg, &[a1, a2, a3]).unwrap();
@@ -474,6 +485,7 @@ fn test_random_load_balancing_distribution() {
         hash_key: None,
         replica_spread: None,
         shards: vec![],
+        access: None,
     };
 
     let pool = UpstreamPool::new(&cfg, &[a1, a2, a3]).unwrap();

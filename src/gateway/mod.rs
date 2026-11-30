@@ -11,7 +11,10 @@ pub use composite_service::{
 pub use filters::generate_command_receipt;
 pub use gql_service::GraphQLServiceProxy as GraphQLService;
 pub use http_service::HttpServiceProxy as HttpService;
-pub use upstream_pool::{UpstreamPool, backend_to_socket_addr, extract_hash_key};
+pub use upstream_pool::{
+    CompiledUpstreamAccess, UpstreamAccessDecision, UpstreamPool, backend_to_socket_addr,
+    extract_hash_key,
+};
 
 use crate::core::clock::HlcTimestamp;
 use crate::core::config::ModeADispatchPolicy;
@@ -67,6 +70,7 @@ pub struct SpectraProxyCtx {
     pub audit_rule: Option<String>,
     pub response_preview: Option<String>,
     pub error_preview: Option<String>,
+    pub claims: Option<crate::interceptors::context::AuthClaims>,
 }
 
 #[derive(Clone)]

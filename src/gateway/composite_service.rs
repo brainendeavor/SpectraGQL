@@ -201,6 +201,7 @@ impl DynamicGatewayState {
                             hash_key: pool.hash_key_source.clone(),
                             replica_spread: pool.replica_spread,
                             shards: pool.shards.clone(),
+                            access: None,
                         };
                         let _ = pool.update_backends(&dummy_cfg, &new_addrs);
                     }
@@ -517,6 +518,7 @@ impl CompositeServiceProxy {
                 hash_key: None,
                 replica_spread: None,
                 shards: vec![],
+                access: None,
             };
             if let Ok(pool) = UpstreamPool::new(&single_cfg, &[*v]) {
                 pools.insert(k.clone(), Arc::new(pool));
@@ -827,6 +829,9 @@ impl CompositeServiceProxy {
         match verdict {
             crate::interceptors::InterceptorVerdict::Pass => {
                 sync_identity_headers(session, &req_parts);
+                if interceptor_ctx.claims.is_some() {
+                    ctx.proxy_context.claims = interceptor_ctx.claims;
+                }
                 Ok(false)
             }
             crate::interceptors::InterceptorVerdict::Audit {
@@ -841,6 +846,9 @@ impl CompositeServiceProxy {
                     reason
                 );
                 sync_identity_headers(session, &req_parts);
+                if interceptor_ctx.claims.is_some() {
+                    ctx.proxy_context.claims = interceptor_ctx.claims;
+                }
                 ctx.proxy_context.audit_tag = tag;
                 ctx.proxy_context.audit_rule = Some(rule_name);
                 Ok(false)
@@ -947,6 +955,9 @@ impl CompositeServiceProxy {
             }
             crate::interceptors::InterceptorVerdict::Transform { headers, body } => {
                 sync_identity_headers(session, &req_parts);
+                if interceptor_ctx.claims.is_some() {
+                    ctx.proxy_context.claims = interceptor_ctx.claims;
+                }
                 if let Some(h) = headers {
                     for (k, v) in h {
                         if let Some(k) = k {
@@ -963,6 +974,161 @@ impl CompositeServiceProxy {
                     ctx.proxy_context.buffer = b;
                 }
                 Ok(false)
+            }
+        }
+    }
+
+    /// Enforces declarative `[upstreams.<name>.access]` Zero-Trust policies before opening any
+    /// backend TCP connection. Zero-cost fast path when no access policy is configured on the pool.
+    async fn enforce_upstream_zero_trust(
+        &self,
+        session: &mut Session,
+        ctx: &mut CompositeServiceProxyCtx,
+        dynamic: &DynamicGatewayState,
+    ) -> pingora::Result<bool> {
+        let pool_name = ctx
+            .proxy_context
+            .target_upstream_pool
+            .as_deref()
+            .unwrap_or("default");
+
+        let pool = match dynamic.upstream_pools.get(pool_name) {
+            Some(p) => p,
+            None => return Ok(false),
+        };
+
+        // Zero-cost abstraction fast path: single branch check when unconfigured
+        if pool.access.is_none() && pool.shards.is_empty() {
+            return Ok(false);
+        }
+
+        let client_ip = crate::admin::extract_client_ip(session);
+        let hash_key = pool.hash_key_source.as_ref().and_then(|source| {
+            let inet = session.client_addr().and_then(|a| a.as_inet());
+            let op_name = ctx.proxy_context.active_operation.as_deref().or_else(|| {
+                ctx.proxy_context
+                    .request_info
+                    .as_ref()
+                    .and_then(|r| r.gql.as_ref().and_then(|g| g.operation_name.as_deref()))
+            });
+            extract_hash_key(
+                source,
+                &session.req_header().headers,
+                inet,
+                op_name,
+                Some(&ctx.proxy_context.app_id),
+            )
+        });
+
+        match pool.evaluate_access(
+            &client_ip,
+            ctx.proxy_context.claims.as_ref(),
+            hash_key.as_deref(),
+            Some(&dynamic.upstream_pools),
+        ) {
+            crate::gateway::UpstreamAccessDecision::Allow => Ok(false),
+            crate::gateway::UpstreamAccessDecision::Audit { reason } => {
+                log::warn!(
+                    "Upstream Zero-Trust audit warning on pool '{}': {}",
+                    pool_name,
+                    reason
+                );
+                ctx.proxy_context.audit_tag = Some("UPSTREAM_ZT_AUDIT".to_string());
+                ctx.proxy_context.audit_rule = Some(format!("upstream:{}", pool_name));
+                Ok(false)
+            }
+            crate::gateway::UpstreamAccessDecision::Deny {
+                status_code,
+                code,
+                reason,
+            } => {
+                log::info!(
+                    "Upstream Zero-Trust rejected access to pool '{}': code={}, status={}, reason={}",
+                    pool_name,
+                    code,
+                    status_code,
+                    reason
+                );
+                if let Some(key) = ctx.proxy_context.idempotency_key.take() {
+                    self.idempotency_engine.remove(&key).await;
+                }
+
+                let err_json = serde_json::json!({
+                    "errors": [{
+                        "message": reason,
+                        "extensions": {
+                            "code": code,
+                            "upstream": pool_name,
+                        }
+                    }]
+                });
+                let err_bytes = bytes::Bytes::from(err_json.to_string());
+                let mut header = pingora::http::ResponseHeader::build(status_code, None)?;
+                let _ = header.insert_header("content-type", "application/json");
+                let _ = header.insert_header("content-length", err_bytes.len().to_string());
+                let _ = header.insert_header(
+                    REQUEST_ID_HEADER,
+                    ctx.proxy_context.request_id.to_string(),
+                );
+                let _ = header.insert_header(
+                    "x-spectra-hlc",
+                    ctx.proxy_context.hlc.to_compact_string(),
+                );
+                if let Err(e) = session.write_response_header(Box::new(header), false).await {
+                    log::debug!("Client disconnected before Zero-Trust rejection header write: {}", e);
+                    return Ok(true);
+                }
+                if let Err(e) = session.write_response_body(Some(err_bytes), true).await {
+                    log::debug!("Client disconnected before Zero-Trust rejection body write: {}", e);
+                    return Ok(true);
+                }
+
+                let pool_clean = pool_name.to_ascii_lowercase();
+                let rejection_topic = format!("interceptors.rejected.upstream.{}", pool_clean);
+                let ce_payload = serde_json::json!({
+                    "specversion": "1.0",
+                    "type": format!("spectra.security.upstream.rejected.{}", pool_clean),
+                    "source": format!("spectragql://upstream/{}", pool_name),
+                    "id": ctx.proxy_context.request_id.to_string(),
+                    "time": chrono::Utc::now().to_rfc3339(),
+                    "datacontenttype": "application/json",
+                    "hlc": ctx.proxy_context.hlc.to_compact_string(),
+                    "data": {
+                        "upstreamPool": pool_name,
+                        "appId": ctx.proxy_context.app_id,
+                        "operationName": ctx.proxy_context.active_operation,
+                        "rejectionCode": code,
+                        "statusCode": status_code,
+                        "reason": reason,
+                        "clientIp": client_ip.to_string(),
+                    }
+                });
+
+                if let Some(svc) = ctx.service.as_ref() {
+                    let audit_handler = svc.get_dispatch_method().clone();
+                    let audit_topic = rejection_topic.clone();
+                    let audit_payload = ce_payload.to_string();
+                    tokio::spawn(async move {
+                        let _ = audit_handler.dispatch_payload(&audit_topic, &audit_payload).await;
+                    });
+                }
+
+                self.record_traffic_event(
+                    session,
+                    ctx,
+                    TrafficEventDetails {
+                        operation_name: ctx.proxy_context.active_operation.clone(),
+                        operation_type: "Zero-Trust".to_string(),
+                        mode: "Rejected (Zero-Trust)".to_string(),
+                        status_code,
+                        receipt_status: Some("REJECTED".to_string()),
+                        target: format!("Upstream: {}", pool_name),
+                        error_preview: Some(format!("{}: {}", code, reason)),
+                        ..Default::default()
+                    },
+                );
+
+                Ok(true)
             }
         }
     }
@@ -1022,6 +1188,7 @@ impl ProxyHttp for CompositeServiceProxy {
             audit_rule: None,
             response_preview: None,
             error_preview: None,
+            claims: None,
         };
         CompositeServiceProxyCtx {
             proxy_context,
@@ -1123,6 +1290,19 @@ impl ProxyHttp for CompositeServiceProxy {
                     Some(&ctx.proxy_context.app_id),
                 )
             });
+
+            // Fail-safe Zero-Trust peer barrier before opening any backend socket
+            if pool.access.is_some() || !pool.shards.is_empty() {
+                let client_ip = crate::admin::extract_client_ip(session);
+                if let crate::gateway::UpstreamAccessDecision::Deny { reason, .. } = pool.evaluate_access(
+                    &client_ip,
+                    ctx.proxy_context.claims.as_ref(),
+                    hash_key.as_deref(),
+                    Some(&dynamic.upstream_pools),
+                ) {
+                    return Err(pingora::Error::explain(ConnectNoRoute, reason));
+                }
+            }
 
             pool.select(hash_key.as_deref(), Some(&dynamic.upstream_pools))
                 .or(ctx.proxy_context.target_upstream_addr)
@@ -1562,6 +1742,14 @@ impl ProxyHttp for CompositeServiceProxy {
             {
                 return Ok(true);
             }
+        }
+
+        // Enforce declarative `[upstreams.<name>.access]` Zero-Trust policy prior to upstream connection
+        if self
+            .enforce_upstream_zero_trust(session, ctx, &dynamic)
+            .await?
+        {
+            return Ok(true);
         }
 
         Ok(false)

@@ -207,6 +207,31 @@ impl Serialize for HashKeySource {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UpstreamAccessPolicy {
+    #[default]
+    PassAll,
+    AuditOnly,
+    AllowAuthenticated,
+    DenyUnlisted,
+    DenyAll,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
+pub struct UpstreamAccessConfig {
+    #[serde(default)]
+    pub policy: UpstreamAccessPolicy,
+    #[serde(default)]
+    pub require_auth: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_roles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_cidrs: Vec<String>,
+    #[serde(default)]
+    pub attestation: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct SpectraUpstreamConfig {
     #[serde(default = "default_upstream_name")]
@@ -224,6 +249,8 @@ pub struct SpectraUpstreamConfig {
     pub replica_spread: Option<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shards: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<UpstreamAccessConfig>,
 }
 
 impl SpectraUpstreamConfig {
