@@ -216,6 +216,8 @@ pub struct AdminServiceTokenSummary {
     pub masked_secret: String,
     #[serde(default)]
     pub app_id: Option<String>,
+    #[serde(default)]
+    pub allowed_upstreams: Vec<String>,
     pub allowed_operations: Vec<String>,
     pub revoked: bool,
     pub created_at: String,
@@ -227,6 +229,8 @@ pub struct AdminCreateServiceTokenRequest {
     #[serde(default)]
     pub app_id: Option<String>,
     #[serde(default)]
+    pub allowed_upstreams: Vec<String>,
+    #[serde(default)]
     pub allowed_operations: Vec<String>,
 }
 
@@ -234,6 +238,10 @@ pub struct AdminCreateServiceTokenRequest {
 pub struct AdminCreateServiceTokenResponse {
     pub token: AdminServiceTokenSummary,
     pub secret: String,
+    #[serde(default)]
+    pub persisted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_version: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -241,6 +249,10 @@ pub struct AdminRevokeTokenResponse {
     pub success: bool,
     pub id: String,
     pub revoked: bool,
+    #[serde(default)]
+    pub persisted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_version: Option<u64>,
 }
 
 fn default_timezone() -> String {

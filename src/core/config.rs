@@ -563,6 +563,8 @@ pub struct ServiceTokenConfig {
     pub token_hash: String,
     #[serde(default)]
     pub app_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_upstreams: Vec<String>,
     #[serde(default)]
     pub allowed_operations: Vec<String>,
     #[serde(default)]

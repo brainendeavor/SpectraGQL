@@ -334,3 +334,75 @@ fn test_gateway_auth_lru_cache_bounded_adversarial_traffic() {
     let verdict = rbac.intercept_request(&mut ctx, &mut parts, "");
     assert!(matches!(verdict, InterceptorVerdict::Pass));
 }
+
+#[test]
+fn test_rbac_service_token_upstream_pool_scoping_and_rest_get() {
+    let registry = std::sync::Arc::new(spectragql::core::service_tokens::ServiceTokenRegistry::new());
+    let (_cfg, secret) = registry.create_token_with_upstreams(
+        "billing-reader",
+        Some("acme".to_string()),
+        vec!["billing".to_string()],
+        vec!["*".to_string()],
+    );
+
+    let rbac = RbacRequestInterceptor::new()
+        .with_service_tokens(registry)
+        .with_policies(PolicyMode::DenyUnlisted, PolicyMode::DenyUnlisted);
+
+    // 1. Unauthenticated GET /api/billing/invoices -> 401 Unauthorized
+    {
+        let mut ctx = InterceptorContext::new(Uuid::now_v7(), HlcTimestamp::new(1000, 0));
+        ctx.metadata.insert("app_id".to_string(), "acme".to_string());
+        ctx.metadata.insert("target_upstream_pool".to_string(), "billing".to_string());
+        let mut parts = http::Request::builder()
+            .method(http::Method::GET)
+            .uri("/api/billing/invoices")
+            .body(())
+            .unwrap()
+            .into_parts()
+            .0;
+        let verdict = rbac.intercept_request(&mut ctx, &mut parts, "");
+        assert!(
+            matches!(verdict, InterceptorVerdict::Reject(r) if r.status_code == http::StatusCode::UNAUTHORIZED),
+            "Unauthenticated REST GET must be rejected under DenyUnlisted"
+        );
+    }
+
+    // 2. Scoped service token targeting allowed upstream "billing" -> Pass + identity header injected
+    {
+        let mut ctx = InterceptorContext::new(Uuid::now_v7(), HlcTimestamp::new(1000, 0));
+        ctx.metadata.insert("app_id".to_string(), "acme".to_string());
+        ctx.metadata.insert("target_upstream_pool".to_string(), "billing".to_string());
+        let mut parts = http::Request::builder()
+            .method(http::Method::GET)
+            .uri("/api/billing/invoices")
+            .header("authorization", format!("Bearer {}", secret))
+            .body(())
+            .unwrap()
+            .into_parts()
+            .0;
+        let verdict = rbac.intercept_request(&mut ctx, &mut parts, "");
+        assert!(matches!(verdict, InterceptorVerdict::Pass));
+        assert_eq!(parts.headers.get("x-user-id").unwrap(), "service:billing-reader");
+    }
+
+    // 3. Same service token targeting unauthorized upstream "vault" -> 401 Rejected
+    {
+        let mut ctx = InterceptorContext::new(Uuid::now_v7(), HlcTimestamp::new(1000, 0));
+        ctx.metadata.insert("app_id".to_string(), "acme".to_string());
+        ctx.metadata.insert("target_upstream_pool".to_string(), "vault".to_string());
+        let mut parts = http::Request::builder()
+            .method(http::Method::GET)
+            .uri("/api/vault/secrets")
+            .header("authorization", format!("Bearer {}", secret))
+            .body(())
+            .unwrap()
+            .into_parts()
+            .0;
+        let verdict = rbac.intercept_request(&mut ctx, &mut parts, "");
+        assert!(
+            matches!(verdict, InterceptorVerdict::Reject(r) if r.status_code == http::StatusCode::UNAUTHORIZED),
+            "Service token scoped to 'billing' must be rejected for upstream 'vault'"
+        );
+    }
+}

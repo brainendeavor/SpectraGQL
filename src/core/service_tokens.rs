@@ -65,12 +65,13 @@ impl ServiceTokenRegistry {
         }
     }
 
-    /// Authenticates a token against an operation and optional application scope.
+    /// Authenticates a token against an operation, optional application scope, and optional upstream pool scope.
     /// Uses constant-time equality check on SHA-256 hashes to prevent timing side-channel attacks.
-    pub fn authenticate_scoped(
+    pub fn authenticate_with_scope(
         &self,
         token_secret: &str,
         req_app_id: Option<&str>,
+        req_upstream: Option<&str>,
         operation: &str,
     ) -> Option<AuthClaims> {
         let incoming_hash = hash_token(token_secret);
@@ -96,6 +97,22 @@ impl ServiceTokenRegistry {
                 }
             }
 
+            // Check upstream pool scoping:
+            // If allowed_upstreams is non-empty and does not contain "*", requests targeting
+            // another upstream pool (or missing an upstream pool) are rejected.
+            if !entry.allowed_upstreams.is_empty()
+                && !entry.allowed_upstreams.iter().any(|u| u == "*")
+            {
+                match req_upstream {
+                    Some(u)
+                        if entry
+                            .allowed_upstreams
+                            .iter()
+                            .any(|allowed| allowed.eq_ignore_ascii_case(u)) => {}
+                    _ => return None,
+                }
+            }
+
             // Check operation allowlist
             let is_allowed = entry.allowed_operations.iter().any(|op| op == "*" || op == operation);
             if !is_allowed {
@@ -115,16 +132,29 @@ impl ServiceTokenRegistry {
         None
     }
 
-    /// Authenticates a token against an operation without application constraints.
-    pub fn authenticate(&self, token_secret: &str, operation: &str) -> Option<AuthClaims> {
-        self.authenticate_scoped(token_secret, None, operation)
+    /// Authenticates a token against an operation and optional application scope.
+    /// Uses constant-time equality check on SHA-256 hashes to prevent timing side-channel attacks.
+    pub fn authenticate_scoped(
+        &self,
+        token_secret: &str,
+        req_app_id: Option<&str>,
+        operation: &str,
+    ) -> Option<AuthClaims> {
+        self.authenticate_with_scope(token_secret, req_app_id, None, operation)
     }
 
-    /// Creates a new service token, returning the config and the one-time plaintext secret.
-    pub fn create_token(
+    /// Authenticates a token against an operation without application or upstream constraints.
+    pub fn authenticate(&self, token_secret: &str, operation: &str) -> Option<AuthClaims> {
+        self.authenticate_with_scope(token_secret, None, None, operation)
+    }
+
+    /// Creates a new service token with optional application and upstream pool scoping,
+    /// returning the config and the one-time plaintext secret.
+    pub fn create_token_with_upstreams(
         &self,
         name: &str,
         app_id: Option<String>,
+        allowed_upstreams: Vec<String>,
         allowed_operations: Vec<String>,
     ) -> (ServiceTokenConfig, String) {
         let uuid = uuid::Uuid::now_v7();
@@ -138,6 +168,7 @@ impl ServiceTokenRegistry {
             name: name.to_string(),
             token_hash: token_hash.clone(),
             app_id,
+            allowed_upstreams,
             allowed_operations,
             revoked: false,
             created_at: now_utc,
@@ -150,6 +181,34 @@ impl ServiceTokenRegistry {
         self.tokens.store(Arc::new(new_map));
 
         (config, secret)
+    }
+
+    /// Creates a new service token, returning the config and the one-time plaintext secret.
+    pub fn create_token(
+        &self,
+        name: &str,
+        app_id: Option<String>,
+        allowed_operations: Vec<String>,
+    ) -> (ServiceTokenConfig, String) {
+        self.create_token_with_upstreams(name, app_id, vec![], allowed_operations)
+    }
+
+    /// Exports all token configs sorted deterministically by `created_at` (ascending) then `id`
+    /// for stable serialization to `ConfigStore`.
+    pub fn export_configs(&self) -> Vec<ServiceTokenConfig> {
+        let guard = self.tokens.load();
+        let mut configs: Vec<ServiceTokenConfig> = guard.values().cloned().collect();
+        configs.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+        configs
+    }
+
+    /// Atomically replaces the in-memory registry from a reloaded `SpectraConfig`.
+    pub fn replace_from_config(&self, config_tokens: &[ServiceTokenConfig]) {
+        let mut map = HashMap::with_capacity(config_tokens.len());
+        for token in config_tokens {
+            map.insert(token.token_hash.clone(), token.clone());
+        }
+        self.tokens.store(Arc::new(map));
     }
 
     /// Instantly revokes a service token by ID.
@@ -209,11 +268,76 @@ impl ServiceTokenConfig {
             name: self.name.clone(),
             masked_secret: mask_token_secret(&self.id),
             app_id: self.app_id.clone(),
+            allowed_upstreams: self.allowed_upstreams.clone(),
             allowed_operations: self.allowed_operations.clone(),
             revoked: self.revoked,
             created_at: self.created_at.clone(),
         }
     }
+}
+
+const MANAGED_TOKENS_HEADER: &str = "# === Service Tokens (Managed by SpectraGQL) ===";
+
+/// Updates or appends `[[service_tokens]]` blocks inside a raw TOML configuration string
+/// while preserving all other sections, comments, and formatting.
+pub fn sync_service_tokens_in_toml(
+    raw_toml: &str,
+    tokens: &[ServiceTokenConfig],
+) -> anyhow::Result<String> {
+    let mut kept_lines: Vec<&str> = Vec::new();
+    let mut skipping = false;
+
+    for line in raw_toml.lines() {
+        let trimmed = line.trim();
+        if trimmed == MANAGED_TOKENS_HEADER {
+            continue;
+        }
+        if trimmed == "[[service_tokens]]"
+            || trimmed.starts_with("[[service_tokens]] ")
+            || trimmed.starts_with("[[service_tokens]]#")
+        {
+            skipping = true;
+            continue;
+        }
+        if skipping {
+            if trimmed.starts_with('[') {
+                skipping = false;
+                kept_lines.push(line);
+            }
+            continue;
+        }
+        kept_lines.push(line);
+    }
+
+    // Trim trailing blank lines
+    while kept_lines.last().is_some_and(|l| l.trim().is_empty()) {
+        kept_lines.pop();
+    }
+
+    let mut result = kept_lines.join("\n");
+    if !result.is_empty() {
+        result.push('\n');
+    }
+
+    if !tokens.is_empty() {
+        #[derive(serde::Serialize)]
+        struct TokensSection<'a> {
+            service_tokens: &'a [ServiceTokenConfig],
+        }
+        let serialized = toml::to_string_pretty(&TokensSection {
+            service_tokens: tokens,
+        })
+        .map_err(|e| anyhow::anyhow!("Failed to serialize service_tokens to TOML: {}", e))?;
+
+        if !result.is_empty() {
+            result.push('\n');
+        }
+        result.push_str(MANAGED_TOKENS_HEADER);
+        result.push('\n');
+        result.push_str(&serialized);
+    }
+
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -283,5 +407,114 @@ mod tests {
 
         registry.revoke_token(&config.id);
         assert!(registry.authenticate(&secret, "anyMutation").is_none());
+    }
+
+    #[test]
+    fn test_service_token_3d_upstream_scoping() {
+        let registry = ServiceTokenRegistry::new();
+        let (config, secret) = registry.create_token_with_upstreams(
+            "billing-worker",
+            Some("acme".to_string()),
+            vec!["billing".to_string(), "ledger".to_string()],
+            vec!["chargeCustomer".to_string()],
+        );
+
+        assert_eq!(config.allowed_upstreams, vec!["billing", "ledger"]);
+
+        // Matching app + matching upstream (case-insensitive) + matching op -> Pass
+        assert!(registry
+            .authenticate_with_scope(&secret, Some("acme"), Some("billing"), "chargeCustomer")
+            .is_some());
+        assert!(registry
+            .authenticate_with_scope(&secret, Some("ACME"), Some("LEDGER"), "chargeCustomer")
+            .is_some());
+
+        // Mismatched upstream -> Reject
+        assert!(registry
+            .authenticate_with_scope(&secret, Some("acme"), Some("vault"), "chargeCustomer")
+            .is_none());
+
+        // Missing upstream (None) when token is upstream-scoped -> Reject (fail-closed)
+        assert!(registry
+            .authenticate_with_scope(&secret, Some("acme"), None, "chargeCustomer")
+            .is_none());
+
+        // Wildcard upstream allows any upstream
+        let (_, wild_secret) = registry.create_token_with_upstreams(
+            "wild-worker",
+            None,
+            vec!["*".to_string()],
+            vec!["*".to_string()],
+        );
+        assert!(registry
+            .authenticate_with_scope(&wild_secret, None, Some("anything"), "anyOp")
+            .is_some());
+        assert!(registry
+            .authenticate_with_scope(&wild_secret, None, None, "anyOp")
+            .is_some());
+    }
+
+    #[test]
+    fn test_sync_service_tokens_in_toml_preserves_comments_and_roundtrips() {
+        let base_toml = r#"# Top-level comment
+bind_addr = "0.0.0.0:8000"
+
+[upstream]
+addr = "127.0.0.1:4000"
+name = "default"
+
+# Existing token block should be replaced cleanly
+[[service_tokens]]
+id = "tok_old"
+name = "legacy"
+token_hash = "deadbeef"
+allowed_operations = ["oldOp"]
+revoked = false
+created_at = "2026-01-01T00:00:00Z"
+
+[gql]
+paths = "/graphql"
+"#;
+
+        let registry = ServiceTokenRegistry::new();
+        let (tok, _) = registry.create_token_with_upstreams(
+            "billing-cron",
+            Some("tenant_a".to_string()),
+            vec!["billing".to_string()],
+            vec!["syncInvoices".to_string()],
+        );
+
+        let synced = sync_service_tokens_in_toml(base_toml, &registry.export_configs())
+            .expect("sync should succeed");
+
+        assert!(synced.contains("# Top-level comment"));
+        assert!(synced.contains("[gql]\npaths = \"/graphql\""));
+        assert!(!synced.contains("tok_old"));
+        assert!(synced.contains("billing-cron"));
+        assert!(synced.contains("allowed_upstreams = [\"billing\"]"));
+
+        // Must parse back cleanly via SpectraConfig::from_toml_str
+        let parsed = crate::core::SpectraConfig::from_toml_str(&synced)
+            .expect("synced TOML must parse cleanly");
+        assert_eq!(parsed.service_tokens.len(), 1);
+        assert_eq!(parsed.service_tokens[0].id, tok.id);
+        assert_eq!(parsed.service_tokens[0].allowed_upstreams, vec!["billing"]);
+
+        // Revoking and re-syncing persists revoked = true
+        registry.revoke_token(&tok.id);
+        let synced_revoked = sync_service_tokens_in_toml(&synced, &registry.export_configs())
+            .expect("revoked sync should succeed");
+        let parsed_revoked = crate::core::SpectraConfig::from_toml_str(&synced_revoked)
+            .expect("revoked TOML must parse cleanly");
+        assert!(parsed_revoked.service_tokens[0].revoked);
+
+        // Deleting all tokens removes the managed block cleanly
+        registry.delete_token(&tok.id);
+        let synced_empty = sync_service_tokens_in_toml(&synced_revoked, &registry.export_configs())
+            .expect("empty sync should succeed");
+        assert!(!synced_empty.contains("[[service_tokens]]"));
+        let parsed_empty = crate::core::SpectraConfig::from_toml_str(&synced_empty)
+            .expect("empty TOML must parse cleanly");
+        assert!(parsed_empty.service_tokens.is_empty());
     }
 }

@@ -545,7 +545,8 @@ impl RequestInterceptor for RbacRequestInterceptor {
             if let Some(ref registry) = self.service_tokens {
                 let req_app = ctx.metadata.get("app_id").map(|s| s.as_str())
                     .or_else(|| parts.headers.get("x-spectra-app").and_then(|h| h.to_str().ok()));
-                if let Some(c) = registry.authenticate_scoped(token, req_app, op_name) {
+                let req_upstream = ctx.metadata.get("target_upstream_pool").map(|s| s.as_str());
+                if let Some(c) = registry.authenticate_with_scope(token, req_app, req_upstream, op_name) {
                     claims_opt = Some(c);
                     is_service_token = true;
                 }

@@ -113,8 +113,16 @@ pub fn build_composite_service(spectra_configuration: &SpectraConfig) -> Result<
         }
     };
 
-    // 3. Build DynamicGatewayState
-    let dynamic_state_obj = crate::gateway::DynamicGatewayState::new_from_config(&effective_cfg, active_raw, 1)?;
+    // 3. Build shared ServiceTokenRegistry and DynamicGatewayState
+    let service_token_registry = Arc::new(
+        crate::core::service_tokens::ServiceTokenRegistry::from_config(&effective_cfg.service_tokens),
+    );
+    let dynamic_state_obj = crate::gateway::DynamicGatewayState::new_from_config_with_tokens(
+        &effective_cfg,
+        active_raw,
+        1,
+        service_token_registry.clone(),
+    )?;
     let dynamic_state = Arc::new(arc_swap::ArcSwap::from_pointee(dynamic_state_obj));
 
     let gql_dispatch = effective_cfg.gql_dispatch();
@@ -166,8 +174,6 @@ pub fn build_composite_service(spectra_configuration: &SpectraConfig) -> Result<
     let subscription_hub = Arc::new(crate::subscriptions::SubscriptionHub::new());
     let traffic_recorder = Arc::new(crate::admin::TrafficRecorder::new(250));
     let worker_registry = Arc::new(crate::admin::WorkerRegistry::default());
-
-    let service_token_registry = Arc::new(crate::core::service_tokens::ServiceTokenRegistry::from_config(&effective_cfg.service_tokens));
 
     let scheduler_client = if effective_cfg.scheduler.enabled {
         Some(Arc::new(crate::admin::scheduler::SchedulerClient::new(effective_cfg.scheduler.clone())))

@@ -80,6 +80,18 @@ impl DynamicGatewayState {
         raw_content: String,
         version: u64,
     ) -> Result<Self> {
+        let registry = Arc::new(crate::core::service_tokens::ServiceTokenRegistry::from_config(
+            &new_cfg.service_tokens,
+        ));
+        Self::new_from_config_with_tokens(new_cfg, raw_content, version, registry)
+    }
+
+    pub fn new_from_config_with_tokens(
+        new_cfg: &crate::core::SpectraConfig,
+        raw_content: String,
+        version: u64,
+        service_tokens: Arc<crate::core::service_tokens::ServiceTokenRegistry>,
+    ) -> Result<Self> {
         use sha2::Digest;
         let (named_upstreams, upstream_targets) = new_cfg.resolve_all_upstreams_with_targets()?;
         let (pools_addrs, _) = new_cfg.resolve_all_upstream_pools_with_targets()?;
@@ -105,7 +117,8 @@ impl DynamicGatewayState {
             }
         }
 
-        let interceptor_manager = crate::interceptors::InterceptorManager::from_config(new_cfg)?;
+        let interceptor_manager =
+            crate::interceptors::InterceptorManager::from_config_with_tokens(new_cfg, service_tokens)?;
         let hash = format!("{:x}", sha2::Sha256::digest(raw_content.as_bytes()));
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -746,6 +759,213 @@ impl CompositeServiceProxy {
             error_preview: details.error_preview.or_else(|| ctx.proxy_context.error_preview.clone()),
         });
     }
+
+    /// Evaluates the composed request interceptor pipeline (global + route-specific) for any HTTP method.
+    /// Returns `Ok(true)` if the request was rejected and terminated at the edge, or `Ok(false)` to proceed.
+    async fn evaluate_request_interceptors(
+        &self,
+        session: &mut Session,
+        ctx: &mut CompositeServiceProxyCtx,
+        dynamic: &DynamicGatewayState,
+        request_info: Option<&crate::protocol::RequestInfo>,
+        dispatch_method: Option<&crate::telemetry::DispatchMethod>,
+        body_str: &mut String,
+    ) -> pingora::Result<bool> {
+        let operation_name = request_info
+            .and_then(|r| r.gql.as_ref())
+            .and_then(|g| g.operation_name.as_deref());
+
+        let req_pipeline = dynamic
+            .interceptor_manager
+            .get_request_pipeline(operation_name);
+        if req_pipeline.is_empty() {
+            return Ok(false);
+        }
+
+        let mut interceptor_ctx = crate::interceptors::InterceptorContext::new(
+            ctx.proxy_context.request_id,
+            ctx.proxy_context.hlc,
+        );
+        interceptor_ctx
+            .metadata
+            .insert("app_id".to_string(), ctx.proxy_context.app_id.clone());
+
+        // Resolve effective target upstream pool (route override > app upstream > "default")
+        let effective_upstream_pool = request_info
+            .and_then(|r| StrategyRouter::match_route(&dynamic.routes, r))
+            .and_then(|route| route.upstream.as_deref())
+            .or(ctx.proxy_context.target_upstream_pool.as_deref())
+            .unwrap_or("default");
+        interceptor_ctx.metadata.insert(
+            "target_upstream_pool".to_string(),
+            effective_upstream_pool.to_string(),
+        );
+
+        if let Some(g) = request_info.and_then(|r| r.gql.as_ref()) {
+            interceptor_ctx.operation_name = g.operation_name.clone();
+            interceptor_ctx.operation_type = Some(g.operation_type.clone());
+            interceptor_ctx.json_body = Some(g.json_body().clone());
+        }
+
+        let mut req_parts = session.req_header().as_owned_parts();
+        let verdict = req_pipeline.intercept_request(&mut interceptor_ctx, &mut req_parts, body_str);
+
+        // Synchronize stripped/injected identity headers back onto Pingora's outgoing request header
+        const IDENTITY_HEADERS: [&str; 3] = ["x-user-id", "x-tenant-id", "x-user-roles"];
+        let sync_identity_headers = |session: &mut Session, parts: &http::request::Parts| {
+            for h in IDENTITY_HEADERS {
+                if let Some(val) = parts.headers.get(h) {
+                    if let Ok(s) = val.to_str() {
+                        let _ = session.req_header_mut().insert_header(h, s);
+                    }
+                } else {
+                    let _ = session.req_header_mut().remove_header(h);
+                }
+            }
+        };
+
+        match verdict {
+            crate::interceptors::InterceptorVerdict::Pass => {
+                sync_identity_headers(session, &req_parts);
+                Ok(false)
+            }
+            crate::interceptors::InterceptorVerdict::Audit {
+                rule_name,
+                tag,
+                reason,
+            } => {
+                log::info!(
+                    "Request flagged by audit rule '{}': tag={:?}, reason={}",
+                    rule_name,
+                    tag,
+                    reason
+                );
+                sync_identity_headers(session, &req_parts);
+                ctx.proxy_context.audit_tag = tag;
+                ctx.proxy_context.audit_rule = Some(rule_name);
+                Ok(false)
+            }
+            crate::interceptors::InterceptorVerdict::Reject(rejection) => {
+                log::info!(
+                    "Request rejected at edge by interceptor: code={}, status={}",
+                    rejection.code,
+                    rejection.status_code
+                );
+                if let Some(key) = ctx.proxy_context.idempotency_key.take() {
+                    self.idempotency_engine.remove(&key).await;
+                }
+                let err_body = rejection.to_graphql_response();
+                let mut header = pingora::http::ResponseHeader::build(
+                    rejection.status_code.as_u16(),
+                    None,
+                )?;
+                let _ = header.insert_header("content-type", "application/json");
+                let _ = header.insert_header(
+                    REQUEST_ID_HEADER,
+                    ctx.proxy_context.request_id.to_string(),
+                );
+                let _ = header.insert_header(
+                    "x-spectra-hlc",
+                    ctx.proxy_context.hlc.to_compact_string(),
+                );
+
+                let err_bytes = bytes::Bytes::from(err_body);
+                let _ = header.insert_header("content-length", err_bytes.len().to_string());
+                if let Err(e) = session.write_response_header(Box::new(header), false).await {
+                    log::debug!(
+                        "Client disconnected before edge rejection header write: {}",
+                        e
+                    );
+                    return Ok(true);
+                }
+                if let Err(e) = session.write_response_body(Some(err_bytes), true).await {
+                    log::debug!(
+                        "Client disconnected before edge rejection body write: {}",
+                        e
+                    );
+                    return Ok(true);
+                }
+
+                let client_ip = crate::admin::extract_client_ip(session).to_string();
+                let op_clean = operation_name
+                    .unwrap_or("anonymous")
+                    .to_ascii_lowercase();
+                let rejection_topic =
+                    crate::telemetry::topic::TopicResolver::rejection_topic(&op_clean);
+                let op_type_str = request_info
+                    .and_then(|r| r.gql.as_ref())
+                    .map(|g| g.operation_type.to_string())
+                    .unwrap_or_else(|| {
+                        if request_info.is_some() {
+                            "GQL".to_string()
+                        } else {
+                            "HTTP".to_string()
+                        }
+                    });
+
+                let rejection_payload = serde_json::json!({
+                    "requestId": ctx.proxy_context.request_id.to_string(),
+                    "hlc": ctx.proxy_context.hlc.to_compact_string(),
+                    "operationName": operation_name,
+                    "operationType": op_type_str,
+                    "rejectionCode": rejection.code,
+                    "statusCode": rejection.status_code.as_u16(),
+                    "reason": rejection.message,
+                    "clientIp": client_ip,
+                    "timestamp": crate::admin::now_epoch_ms(),
+                    "queryPreview": ctx.proxy_context.query_preview.clone(),
+                    "variablesPreview": ctx.proxy_context.variables_preview.clone(),
+                });
+
+                if let Some(dm) = dispatch_method {
+                    let audit_handler = dm.clone();
+                    let audit_topic = rejection_topic.clone();
+                    let audit_payload = rejection_payload.to_string();
+                    tokio::spawn(async move {
+                        let _ = audit_handler
+                            .dispatch_payload(&audit_topic, &audit_payload)
+                            .await;
+                    });
+                }
+
+                self.record_traffic_event(
+                    session,
+                    ctx,
+                    TrafficEventDetails {
+                        operation_name: operation_name.map(|s| s.to_string()),
+                        operation_type: op_type_str,
+                        mode: "Rejected (Edge)".to_string(),
+                        status_code: rejection.status_code.as_u16(),
+                        receipt_status: Some("REJECTED".to_string()),
+                        target: format!("Sink: {}", rejection_topic),
+                        error_preview: Some(format!("{}: {}", rejection.code, rejection.message)),
+                        ..Default::default()
+                    },
+                );
+
+                Ok(true)
+            }
+            crate::interceptors::InterceptorVerdict::Transform { headers, body } => {
+                sync_identity_headers(session, &req_parts);
+                if let Some(h) = headers {
+                    for (k, v) in h {
+                        if let Some(k) = k {
+                            let _ = session
+                                .req_header_mut()
+                                .insert_header(k, v.to_str().unwrap_or(""));
+                        }
+                    }
+                }
+                if let Some(b) = body {
+                    if let Ok(s) = std::str::from_utf8(&b) {
+                        *body_str = s.to_string();
+                    }
+                    ctx.proxy_context.buffer = b;
+                }
+                Ok(false)
+            }
+        }
+    }
 }
 
 /// Parameters for recording a structured gateway traffic event.
@@ -1148,140 +1368,18 @@ impl ProxyHttp for CompositeServiceProxy {
                 ctx.proxy_context.variables_preview = vp;
 
                 // Evaluate Request Interceptors (global + route-specific)
-                let req_pipeline = dynamic
-                    .interceptor_manager
-                    .get_request_pipeline(operation_name.as_deref());
-                if !req_pipeline.is_empty() {
-                    let mut interceptor_ctx = crate::interceptors::InterceptorContext::new(
-                        ctx.proxy_context.request_id,
-                        ctx.proxy_context.hlc,
-                    );
-                    interceptor_ctx.metadata.insert("app_id".to_string(), ctx.proxy_context.app_id.clone());
-                    if let Some(g) = &request_info.gql {
-                        interceptor_ctx.operation_name = g.operation_name.clone();
-                        interceptor_ctx.operation_type = Some(g.operation_type.clone());
-                        interceptor_ctx.json_body = Some(g.json_body().clone());
-                    }
-
-                    let mut req_parts = session.req_header().as_owned_parts();
-                    let verdict = req_pipeline.intercept_request(
-                        &mut interceptor_ctx,
-                        &mut req_parts,
-                        &body_str,
-                    );
-
-                    match verdict {
-                        crate::interceptors::InterceptorVerdict::Pass => {}
-                        crate::interceptors::InterceptorVerdict::Audit { rule_name, tag, reason } => {
-                            log::info!("Request flagged by audit rule '{}': tag={:?}, reason={}", rule_name, tag, reason);
-                            ctx.proxy_context.audit_tag = tag;
-                            ctx.proxy_context.audit_rule = Some(rule_name);
-                        }
-                        crate::interceptors::InterceptorVerdict::Reject(rejection) => {
-                            log::info!(
-                                "Request rejected at edge by interceptor: code={}, status={}",
-                                rejection.code,
-                                rejection.status_code
-                            );
-                            if let Some(key) = ctx.proxy_context.idempotency_key.take() {
-                                self.idempotency_engine.remove(&key).await;
-                            }
-                            let err_body = rejection.to_graphql_response();
-                            let mut header = pingora::http::ResponseHeader::build(
-                                rejection.status_code.as_u16(),
-                                None,
-                            )?;
-                            let _ = header.insert_header("content-type", "application/json");
-                            let _ = header.insert_header(
-                                REQUEST_ID_HEADER,
-                                ctx.proxy_context.request_id.to_string(),
-                            );
-                            let _ = header.insert_header(
-                                "x-spectra-hlc",
-                                ctx.proxy_context.hlc.to_compact_string(),
-                            );
-
-                            let err_bytes = bytes::Bytes::from(err_body);
-                            let _ = header.insert_header("content-length", err_bytes.len().to_string());
-                            if let Err(e) = session.write_response_header(Box::new(header), false).await {
-                                log::debug!("Client disconnected before edge rejection header write: {}", e);
-                                return Ok(true);
-                            }
-                            if let Err(e) = session
-                                    .write_response_body(Some(err_bytes), true)
-                                    .await
-                            {
-                                log::debug!("Client disconnected before edge rejection body write: {}", e);
-                                return Ok(true);
-                            }
-
-                            let client_ip = crate::admin::extract_client_ip(session).to_string();
-
-                            // Emit edge rejection audit event to broker
-                            let op_clean = request_info
-                                .gql
-                                .as_ref()
-                                .and_then(|g| g.operation_name.clone())
-                                .unwrap_or_else(|| "anonymous".to_string())
-                                .to_ascii_lowercase();
-                            let rejection_topic = crate::telemetry::topic::TopicResolver::rejection_topic(&op_clean);
-
-                            let rejection_payload = serde_json::json!({
-                                "requestId": ctx.proxy_context.request_id.to_string(),
-                                "hlc": ctx.proxy_context.hlc.to_compact_string(),
-                                "operationName": request_info.gql.as_ref().and_then(|g| g.operation_name.clone()),
-                                "operationType": request_info.gql.as_ref().map(|g| g.operation_type.to_string()).unwrap_or_else(|| "GQL".to_string()),
-                                "rejectionCode": rejection.code,
-                                "statusCode": rejection.status_code.as_u16(),
-                                "reason": rejection.message,
-                                "clientIp": client_ip,
-                                "timestamp": crate::admin::now_epoch_ms(),
-                                "queryPreview": ctx.proxy_context.query_preview.clone(),
-                                "variablesPreview": ctx.proxy_context.variables_preview.clone(),
-                            });
-
-                            let audit_handler = dispatch_method.clone();
-                            let audit_topic = rejection_topic.clone();
-                            let audit_payload = rejection_payload.to_string();
-                            tokio::spawn(async move {
-                                let _ = audit_handler.dispatch_payload(&audit_topic, &audit_payload).await;
-                            });
-
-                            self.record_traffic_event(
-                                session,
-                                ctx,
-                                TrafficEventDetails {
-                                    operation_name: request_info.gql.as_ref().and_then(|g| g.operation_name.clone()),
-                                    operation_type: request_info.gql.as_ref().map(|g| g.operation_type.to_string()).unwrap_or_else(|| "GQL".to_string()),
-                                    mode: "Rejected (Edge)".to_string(),
-                                    status_code: rejection.status_code.as_u16(),
-                                    receipt_status: Some("REJECTED".to_string()),
-                                    target: format!("Sink: {}", rejection_topic),
-                                    error_preview: Some(format!("{}: {}", rejection.code, rejection.message)),
-                                    ..Default::default()
-                                },
-                            );
-
-                            return Ok(true);
-                        }
-                        crate::interceptors::InterceptorVerdict::Transform { headers, body } => {
-                            if let Some(h) = headers {
-                                for (k, v) in h {
-                                    if let Some(k) = k {
-                                        let _ = session
-                                            .req_header_mut()
-                                            .insert_header(k, v.to_str().unwrap_or(""));
-                                    }
-                                }
-                            }
-                            if let Some(b) = body {
-                                if let Ok(s) = std::str::from_utf8(&b) {
-                                    body_str = s.to_string();
-                                }
-                                ctx.proxy_context.buffer = b;
-                            }
-                        }
-                    }
+                if self
+                    .evaluate_request_interceptors(
+                        session,
+                        ctx,
+                        &dynamic,
+                        Some(&request_info),
+                        Some(&dispatch_method),
+                        &mut body_str,
+                    )
+                    .await?
+                {
+                    return Ok(true);
                 }
 
                     // If no explicit idempotency key, register fingerprint for mutations
@@ -1431,6 +1529,38 @@ impl ProxyHttp for CompositeServiceProxy {
                         &dispatch_method,
                     )
                     .await;
+            } else {
+                // Non-GraphQL or unparseable POST body: still evaluate global request interceptors
+                if self
+                    .evaluate_request_interceptors(
+                        session,
+                        ctx,
+                        &dynamic,
+                        None,
+                        Some(&dispatch_method),
+                        &mut body_str,
+                    )
+                    .await?
+                {
+                    return Ok(true);
+                }
+            }
+        } else {
+            // Empty-body requests (GET, HEAD, DELETE, REST reads): evaluate global request interceptors
+            let dispatch_method = ctx.service.as_ref().map(|s| s.get_dispatch_method().clone());
+            let mut empty_body = String::new();
+            if self
+                .evaluate_request_interceptors(
+                    session,
+                    ctx,
+                    &dynamic,
+                    None,
+                    dispatch_method.as_ref(),
+                    &mut empty_body,
+                )
+                .await?
+            {
+                return Ok(true);
             }
         }
 

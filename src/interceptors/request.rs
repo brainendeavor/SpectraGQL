@@ -252,7 +252,16 @@ impl RequestInterceptor for ServiceTokenInterceptor {
         }
 
         if let Some(token) = token_opt {
-            if let Some(claims) = self.registry.authenticate(token, op_name) {
+            let req_app = ctx
+                .metadata
+                .get("app_id")
+                .map(|s| s.as_str())
+                .or_else(|| parts.headers.get("x-spectra-app").and_then(|h| h.to_str().ok()));
+            let req_upstream = ctx.metadata.get("target_upstream_pool").map(|s| s.as_str());
+            if let Some(claims) =
+                self.registry
+                    .authenticate_with_scope(token, req_app, req_upstream, op_name)
+            {
                 if let Some(ref sub) = claims.subject {
                     if let Ok(v) = http::HeaderValue::from_str(sub) {
                         parts.headers.insert("x-user-id", v);

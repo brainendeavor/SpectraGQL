@@ -1013,7 +1013,20 @@ impl AdminEngine {
             if let Some(dynamic_state) = &self.dynamic_state {
                 let prev = dynamic_state.load();
                 let new_version = prev.version + 1;
-                match DynamicGatewayState::new_from_config(&parsed_cfg, content, new_version) {
+                if let Some(ref registry) = self.service_tokens {
+                    registry.replace_from_config(&parsed_cfg.service_tokens);
+                }
+                let state_res = if let Some(ref registry) = self.service_tokens {
+                    DynamicGatewayState::new_from_config_with_tokens(
+                        &parsed_cfg,
+                        content,
+                        new_version,
+                        registry.clone(),
+                    )
+                } else {
+                    DynamicGatewayState::new_from_config(&parsed_cfg, content, new_version)
+                };
+                match state_res {
                     Ok(new_state) => {
                         let v = new_state.version;
                         let h = new_state.config_hash.clone();
@@ -1115,7 +1128,20 @@ impl AdminEngine {
         let (version, hash, updated_at) = if let Some(dynamic_state) = &self.dynamic_state {
             let prev = dynamic_state.load();
             let new_version = prev.version + 1;
-            match DynamicGatewayState::new_from_config(&parsed_cfg, content, new_version) {
+            if let Some(ref registry) = self.service_tokens {
+                registry.replace_from_config(&parsed_cfg.service_tokens);
+            }
+            let state_res = if let Some(ref registry) = self.service_tokens {
+                DynamicGatewayState::new_from_config_with_tokens(
+                    &parsed_cfg,
+                    content,
+                    new_version,
+                    registry.clone(),
+                )
+            } else {
+                DynamicGatewayState::new_from_config(&parsed_cfg, content, new_version)
+            };
+            match state_res {
                 Ok(new_state) => {
                     let v = new_state.version;
                     let h = new_state.config_hash.clone();
@@ -1234,6 +1260,66 @@ impl AdminEngine {
         self.respond_json(session, 200, &tokens).await
     }
 
+    /// Persists the current in-memory `ServiceTokenRegistry` back to the active `ConfigStore`
+    /// and updates `DynamicGatewayState`'s raw TOML snapshot, version, and config hash.
+    async fn persist_service_tokens(&self) -> (bool, Option<u64>) {
+        let (store, registry) = match (&self.config_store, &self.service_tokens) {
+            (Some(s), Some(r)) => (s, r),
+            _ => return (false, None),
+        };
+
+        let tokens = registry.export_configs();
+
+        let base_raw = if let Some(ds) = &self.dynamic_state {
+            let s = ds.load();
+            if !s.raw_config.is_empty() {
+                s.raw_config.as_ref().clone()
+            } else {
+                store.load_config().await.ok().flatten().unwrap_or_default()
+            }
+        } else {
+            store.load_config().await.ok().flatten().unwrap_or_default()
+        };
+
+        let updated_toml = match crate::core::service_tokens::sync_service_tokens_in_toml(&base_raw, &tokens) {
+            Ok(t) => t,
+            Err(e) => {
+                log::error!("Failed to serialize service tokens into TOML: {}", e);
+                return (false, None);
+            }
+        };
+
+        // Validate resulting TOML before persisting
+        if !base_raw.trim().is_empty() {
+            if let Err(e) = SpectraConfig::from_toml_str(&updated_toml) {
+                log::error!("Generated TOML after service token sync failed validation: {}", e);
+                return (false, None);
+            }
+        }
+
+        if let Err(e) = store.save_config(&updated_toml).await {
+            log::error!("Failed to persist service tokens to ConfigStore: {}", e);
+            return (false, None);
+        }
+
+        let new_version = if let Some(ds) = &self.dynamic_state {
+            use sha2::Digest;
+            let prev = ds.load();
+            let mut next = (**prev).clone();
+            next.version = prev.version + 1;
+            next.config_hash = format!("{:x}", sha2::Sha256::digest(updated_toml.as_bytes()));
+            next.updated_at_epoch_ms = now_epoch_ms();
+            next.raw_config = Arc::new(updated_toml);
+            let v = next.version;
+            ds.store(Arc::new(next));
+            Some(v)
+        } else {
+            None
+        };
+
+        (true, new_version)
+    }
+
     async fn handle_token_create(&self, session: &mut Session) -> pingora::Result<bool> {
         if !self.is_write_authorized(session) {
             let body = serde_json::json!({
@@ -1281,10 +1367,18 @@ impl AdminEngine {
             }
         };
 
-        let (cfg, secret) = registry.create_token(&req.name, req.app_id, req.allowed_operations);
+        let (cfg, secret) = registry.create_token_with_upstreams(
+            &req.name,
+            req.app_id,
+            req.allowed_upstreams,
+            req.allowed_operations,
+        );
+        let (persisted, config_version) = self.persist_service_tokens().await;
         let resp = crate::admin::api::AdminCreateServiceTokenResponse {
             token: cfg.to_summary(),
             secret,
+            persisted,
+            config_version,
         };
         self.respond_json(session, 201, &resp).await
     }
@@ -1310,10 +1404,13 @@ impl AdminEngine {
         };
 
         if registry.revoke_token(token_id) {
+            let (persisted, config_version) = self.persist_service_tokens().await;
             let resp = crate::admin::api::AdminRevokeTokenResponse {
                 success: true,
                 id: token_id.to_string(),
                 revoked: true,
+                persisted,
+                config_version,
             };
             self.respond_json(session, 200, &resp).await
         } else {
@@ -1346,10 +1443,13 @@ impl AdminEngine {
         };
 
         if registry.delete_token(token_id) {
+            let (persisted, config_version) = self.persist_service_tokens().await;
             let body = serde_json::json!({
                 "success": true,
                 "deleted": true,
-                "id": token_id
+                "id": token_id,
+                "persisted": persisted,
+                "config_version": config_version
             });
             self.respond_json(session, 200, &body).await
         } else {
@@ -1860,6 +1960,7 @@ mod tests {
             name: "billing-cron".to_string(),
             masked_secret: "st_018f...****".to_string(),
             app_id: Some("coeval".to_string()),
+            allowed_upstreams: vec!["billing".to_string()],
             allowed_operations: vec!["generateInvoice".to_string()],
             revoked: false,
             created_at: "2026-09-23T00:00:00Z".to_string(),
@@ -1867,25 +1968,32 @@ mod tests {
         let summary_json = serde_json::to_string(&summary).unwrap();
         assert!(summary_json.contains("\"name\":\"billing-cron\""));
         assert!(summary_json.contains("\"app_id\":\"coeval\""));
+        assert!(summary_json.contains("\"allowed_upstreams\":[\"billing\"]"));
         assert!(summary_json.contains("\"generateInvoice\""));
         assert!(summary_json.contains("\"revoked\":false"));
 
         let create_resp = crate::admin::api::AdminCreateServiceTokenResponse {
             token: summary.clone(),
             secret: "st_018f_secret123".to_string(),
+            persisted: true,
+            config_version: Some(2),
         };
         let create_json = serde_json::to_string(&create_resp).unwrap();
         assert!(create_json.contains("\"secret\":\"st_018f_secret123\""));
         assert!(create_json.contains("\"name\":\"billing-cron\""));
+        assert!(create_json.contains("\"persisted\":true"));
 
         let revoke_resp = crate::admin::api::AdminRevokeTokenResponse {
             success: true,
             id: "tok_018f".to_string(),
             revoked: true,
+            persisted: true,
+            config_version: Some(3),
         };
         let revoke_json = serde_json::to_string(&revoke_resp).unwrap();
         assert!(revoke_json.contains("\"success\":true"));
         assert!(revoke_json.contains("\"revoked\":true"));
+        assert!(revoke_json.contains("\"persisted\":true"));
     }
 
     #[test]
