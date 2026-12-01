@@ -217,20 +217,52 @@ kind = "deploy_auth"
 # Optional fallback if SPECTRA_DEPLOY_TOKEN environment variable is unset:
 # token = "sk_deploy_change_this_token_in_production"
 
-# Declarative RBAC / Auth Interceptor with Universal JWKS (OIDC) & Policy Modes
+# Declarative RBAC / Auth Interceptor with Universal JWKS (OIDC), HS256, & Policy Modes
 # Default mutations policy is "audit_only" for great DX (never blocks unexpectedly,
 # logs audit warnings until you switch to "deny_unlisted").
 # [interceptors.rbac_guard]
 # stage = "request"
 # type = "rbac"
-# jwks_url = "http://127.0.0.1:8081/auth/.well-known/jwks.json" # or Clerk: "https://clerk.myapp.com/.well-known/jwks.json"
+# jwks_url = "https://clerk.myapp.com/.well-known/jwks.json"
+# # Or use symmetric HS256 (e.g. paired with SpectraFlux magic-link) via env var:
+# # secret = "env:SPECTRA_JWT_SECRET"
 # mutations_default = "audit_only" # "audit_only", "deny_unlisted", "allow_authenticated", "pass_all"
 # queries_default = "pass_all"
 # unauthenticated_ops = ["IntrospectionQuery", "__schema", "requestMagicLink", "verifyMagicLink"]
+# subject_path = "sub"
+# tenant_path = "org_id"
+# roles_path = "roles"
+# permissions_path = "permissions"
 # [interceptors.rbac_guard.roles]
 # admin = ["*"]
 # editor = ["createPost", "updatePost", "getPosts"]
 # viewer = ["getPosts"]
+
+# Example: Declarative ABAC (CEL) enforcing multi-tenant isolation using verified JWT claims
+# [interceptors.tenant_abac]
+# stage = "request"
+# type = "cel"
+# expression = "!claims.is_authenticated || !('tenantId' in variables) || variables['tenantId'] == claims.tenant_id || 'admin' in claims.roles"
+# status_code = 403
+# code = "TENANT_ISOLATION_VIOLATION"
+# message = "Cross-tenant access denied"
+
+# Example: Upstream Pool Zero-Trust Access Policy (enforced before opening backend TCP sockets)
+# [upstreams.spectral_flux.access]
+# policy = "deny_unlisted"          # "pass_all" | "audit_only" | "allow_authenticated" | "deny_unlisted" | "deny_all"
+# require_auth = true
+# allowed_roles = ["admin", "service_account"]
+# allowed_cidrs = ["127.0.0.1/32", "10.0.0.0/8"]
+
+# Example: Scoped Machine-to-Machine (M2M) Service Token (SHA-256 hashed; manage live via /admin/api/v1/tokens)
+# [[service_tokens]]
+# id = "tok_ci_runner"
+# name = "ci-deployer"
+# token_hash = "<sha256-hex-of-st_...>"
+# app_id = "your-app"
+# allowed_upstreams = ["spectral_flux"]
+# allowed_operations = ["deployFluxcell", "activateFluxcell"]
+# revoked = false
 
 [interceptors.auth_guard]
 stage = "request"

@@ -209,10 +209,16 @@ impl InterceptorManager {
                             request_interceptors.insert(name.clone(), Arc::new(HeaderValidationInterceptor::default()));
                         }
                         (InterceptorStage::Request, "deploy_auth") => {
-                            let token = ic.token.clone()
-                                .or_else(|| config.admin.deploy_token.clone())
-                                .or_else(|| std::env::var("SPECTRA_DEPLOY_TOKEN").ok())
-                                .or_else(|| std::env::var("SPECTRAGQL_DEPLOY_TOKEN").ok());
+                            let token = std::env::var("SPECTRA_DEPLOY_TOKEN")
+                                .ok()
+                                .filter(|s| !s.trim().is_empty())
+                                .or_else(|| {
+                                    std::env::var("SPECTRAGQL_DEPLOY_TOKEN")
+                                        .ok()
+                                        .filter(|s| !s.trim().is_empty())
+                                })
+                                .or_else(|| ic.token.clone().filter(|s| !s.trim().is_empty()))
+                                .or_else(|| config.admin.deploy_token.clone().filter(|s| !s.trim().is_empty()));
                             request_interceptors.insert(name.clone(), Arc::new(DeployAuthInterceptor::new(token)));
                         }
                         (InterceptorStage::Request, "service_tokens" | "service_token") => {
@@ -242,7 +248,25 @@ impl InterceptorManager {
                             std::time::Duration::from_secs(3600),
                         ));
                     } else if let Some(ref sec) = ic.secret {
-                        rbac = rbac.with_provider(AuthProvider::hmac(sec.as_bytes()));
+                        let resolved = if let Some(var_name) = sec.strip_prefix("env:") {
+                            let trimmed = var_name.trim();
+                            match std::env::var(trimmed) {
+                                Ok(val) if !val.is_empty() => Some(val),
+                                _ => {
+                                    log::warn!(
+                                        "RBAC interceptor '{}' secret env var '{}' is unset or empty; HMAC verification disabled",
+                                        name,
+                                        trimmed
+                                    );
+                                    None
+                                }
+                            }
+                        } else {
+                            Some(sec.clone())
+                        };
+                        if let Some(secret_val) = resolved {
+                            rbac = rbac.with_provider(AuthProvider::hmac(secret_val.as_bytes()));
+                        }
                     }
 
                     // Configure default policies (mutations defaults to AuditOnly for DX)
@@ -555,5 +579,43 @@ mod tests {
         let manager = InterceptorManager::from_config(&cfg).expect("Manager should load RBAC interceptor");
         let pipe = manager.get_request_pipeline(None);
         assert_eq!(pipe.len(), 1);
+    }
+
+    #[test]
+    fn test_interceptor_manager_rbac_env_secret() {
+        let env_key = "SPECTRA_TEST_RBAC_ENV_SECRET_UNIT";
+        unsafe { std::env::set_var(env_key, "my_super_secret_from_env"); }
+
+        let toml_str = r#"
+            bind_addr = "0.0.0.0:8000"
+            [upstream]
+            addr = "127.0.0.1:4000"
+            [dispatch]
+            name = "default"
+            method = "NATS"
+            addr = "127.0.0.1:4222"
+            [interceptors.auth_guard]
+            type = "rbac"
+            stage = "request"
+            secret = "env:SPECTRA_TEST_RBAC_ENV_SECRET_UNIT"
+            mutations_default = "deny_unlisted"
+            [gql]
+            paths = "/graphql"
+            ops_to_dispatch = "query, mutation"
+            interceptors = ["auth_guard"]
+            [rest]
+            paths = "/api"
+        "#;
+
+        let cfg: SpectraConfig = config::Config::builder()
+            .add_source(config::File::from_str(toml_str, config::FileFormat::Toml))
+            .build()
+            .unwrap()
+            .try_deserialize()
+            .unwrap();
+
+        let manager = InterceptorManager::from_config(&cfg).expect("Manager should load RBAC env secret");
+        assert_eq!(manager.get_request_pipeline(None).len(), 1);
+        unsafe { std::env::remove_var(env_key); }
     }
 }
