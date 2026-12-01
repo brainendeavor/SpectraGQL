@@ -274,8 +274,7 @@ async function deleteScheduleJob(jobName) {
 
 
 function openNewTokenFromBuilder() {
-  closeScheduleModal();
-  openTokensModal('create');
+  window.open('/admin/security#tokens', '_blank', 'noopener,noreferrer');
 }
 
 function onRememberSecretChange(checked) {

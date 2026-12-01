@@ -255,6 +255,55 @@ pub struct AdminRevokeTokenResponse {
     pub config_version: Option<u64>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdminRbacInterceptorSummary {
+    pub name: String,
+    pub mutations_default: String,
+    pub queries_default: String,
+    pub provider_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jwks_url: Option<String>,
+    pub unauthenticated_ops: Vec<String>,
+    pub roles: HashMap<String, Vec<String>>,
+    pub subject_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tenant_path: Option<String>,
+    pub roles_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions_path: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdminUpstreamAccessSummary {
+    pub policy: String,
+    pub require_auth: bool,
+    pub allowed_roles: Vec<String>,
+    pub allowed_cidrs: Vec<String>,
+    pub attestation: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdminUpstreamPoolSecuritySummary {
+    pub name: String,
+    pub algorithm: String,
+    pub targets: Vec<String>,
+    pub backends: Vec<String>,
+    pub shards: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<AdminUpstreamAccessSummary>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdminSecuritySummaryResponse {
+    pub global_interceptors: Vec<String>,
+    pub rbac_interceptors: Vec<AdminRbacInterceptorSummary>,
+    pub upstream_pools: Vec<AdminUpstreamPoolSecuritySummary>,
+    pub active_service_tokens_count: usize,
+    pub total_service_tokens_count: usize,
+    pub config_store_backend: String,
+    pub admin_auth_required: bool,
+}
+
 fn default_timezone() -> String {
     "UTC".to_string()
 }

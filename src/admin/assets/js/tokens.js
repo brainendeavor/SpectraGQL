@@ -5,13 +5,7 @@
 let cachedTokens = [];
 
 function openTokensModal(tab = 'list') {
-  const modal = document.getElementById('tokens-modal');
-  if (!modal) return;
-  modal.style.display = 'flex';
-  switchTokensTab(tab);
-  populateTokenAppSelector();
-  populateTokenOperationsList();
-  loadTokensList();
+  window.open('/admin/security#tokens', '_blank', 'noopener,noreferrer');
 }
 
 function closeTokensModal() {

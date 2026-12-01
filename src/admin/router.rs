@@ -35,6 +35,8 @@ pub enum AdminRoute {
     ScheduleDelete,
     AsyncApi,
     AsyncApiUi,
+    SecuritySummary,
+    SecurityUi,
 }
 
 #[derive(Clone)]
@@ -87,6 +89,16 @@ impl AdminRouter {
             let _ = get_router.insert("/admin/asyncapi.html", AdminRoute::AsyncApiUi);
         }
 
+        // Security & Zero-Trust Full-Viewport Workbench UI routes
+        let _ = get_router.insert(format!("{}/security", clean_prefix), AdminRoute::SecurityUi);
+        let _ = get_router.insert(format!("{}/security/", clean_prefix), AdminRoute::SecurityUi);
+        let _ = get_router.insert(format!("{}/security.html", clean_prefix), AdminRoute::SecurityUi);
+        if clean_prefix != "/admin" {
+            let _ = get_router.insert("/admin/security", AdminRoute::SecurityUi);
+            let _ = get_router.insert("/admin/security/", AdminRoute::SecurityUi);
+            let _ = get_router.insert("/admin/security.html", AdminRoute::SecurityUi);
+        }
+
         // GET endpoints
         let get_routes = [
             ("/admin/api/v1/status", AdminRoute::Status),
@@ -123,6 +135,8 @@ impl AdminRouter {
             ("/admin/api/asyncapi.json", AdminRoute::AsyncApi),
             ("/admin/api/v1/asyncapi", AdminRoute::AsyncApi),
             ("/admin/api/asyncapi", AdminRoute::AsyncApi),
+            ("/admin/api/v1/security", AdminRoute::SecuritySummary),
+            ("/admin/api/security", AdminRoute::SecuritySummary),
         ];
 
         for (pattern, route) in get_routes {

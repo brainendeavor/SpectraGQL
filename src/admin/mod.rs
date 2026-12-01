@@ -68,6 +68,12 @@ pub const ADMIN_HTML: &str = concat!(
 );
 pub const FAVICON_SVG: &str = include_str!("assets/favicon.svg");
 pub const ASYNCAPI_HTML: &str = include_str!("assets/asyncapi.html");
+pub const SECURITY_HTML: &str = concat!(
+    include_str!("assets/security.html"),
+    "\n  <script>\n",
+    include_str!("assets/js/security.js"),
+    "\n  </script>\n</body>\n</html>\n"
+);
 
 /// Checks if a client IP address matches any pattern in the allowlist.
 /// Supports both exact IP matches ("127.0.0.1", "::1") and CIDR ranges ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16").
@@ -338,6 +344,8 @@ impl AdminEngine {
                 }
                 AdminRoute::AsyncApi => self.handle_asyncapi(session).await,
                 AdminRoute::AsyncApiUi => self.handle_asyncapi_ui(session).await,
+                AdminRoute::SecuritySummary => self.handle_security_summary(session).await,
+                AdminRoute::SecurityUi => self.handle_security_ui(session).await,
             }
         } else {
             self.handle_not_found(session, &path).await
@@ -1663,6 +1671,176 @@ impl AdminEngine {
         }
     }
 
+    /// Builds a sanitized, non-secret summary of active RBAC policies, OIDC/JWKS config,
+    /// UpstreamPool Zero-Trust access rules, and M2M Service Token counts.
+    pub fn build_security_summary(&self) -> crate::admin::api::AdminSecuritySummaryResponse {
+        use crate::admin::api::{
+            AdminRbacInterceptorSummary, AdminSecuritySummaryResponse, AdminUpstreamAccessSummary,
+            AdminUpstreamPoolSecuritySummary,
+        };
+        use crate::core::config::InterceptorType;
+
+        let parsed_cfg = self
+            .dynamic_state
+            .as_ref()
+            .and_then(|ds| {
+                let raw = ds.load().raw_config.clone();
+                if raw.is_empty() {
+                    None
+                } else {
+                    SpectraConfig::from_toml_str(&raw).ok()
+                }
+            });
+
+        let global_interceptors = parsed_cfg
+            .as_ref()
+            .map(|c| c.gql.interceptors.clone())
+            .unwrap_or_default();
+
+        let mut rbac_interceptors = Vec::new();
+        if let Some(ref cfg) = parsed_cfg {
+            for (name, ic) in &cfg.interceptors {
+                if matches!(ic.interceptor_type, InterceptorType::Rbac | InterceptorType::Auth) {
+                    let provider_type = if ic.jwks_url.is_some() {
+                        "jwks".to_string()
+                    } else if ic.secret.is_some() {
+                        "hmac".to_string()
+                    } else {
+                        "service_tokens_only".to_string()
+                    };
+                    rbac_interceptors.push(AdminRbacInterceptorSummary {
+                        name: name.clone(),
+                        mutations_default: ic
+                            .mutations_default
+                            .clone()
+                            .unwrap_or_else(|| "audit_only".to_string()),
+                        queries_default: ic
+                            .queries_default
+                            .clone()
+                            .unwrap_or_else(|| "pass_all".to_string()),
+                        provider_type,
+                        jwks_url: ic.jwks_url.clone(),
+                        unauthenticated_ops: ic.unauthenticated_ops.clone().unwrap_or_default(),
+                        roles: ic.roles.clone().unwrap_or_default(),
+                        subject_path: ic
+                            .subject_path
+                            .clone()
+                            .unwrap_or_else(|| "sub".to_string()),
+                        tenant_path: ic.tenant_path.clone(),
+                        roles_path: ic
+                            .roles_path
+                            .clone()
+                            .unwrap_or_else(|| "roles".to_string()),
+                        permissions_path: ic.permissions_path.clone(),
+                    });
+                }
+            }
+            rbac_interceptors.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+
+        // Gather live UpstreamPool security posture (deduplicated by pool key)
+        let mut upstream_pools = Vec::new();
+        if let Some(ds) = &self.dynamic_state {
+            let state = ds.load();
+            let mut seen = std::collections::HashSet::new();
+            for (key, pool) in state.upstream_pools.iter() {
+                if !seen.insert(pool.name.clone()) && key != "default" {
+                    continue;
+                }
+                let access_summary = parsed_cfg
+                    .as_ref()
+                    .and_then(|cfg| {
+                        if key == "default" {
+                            cfg.gql_upstream().access.as_ref()
+                        } else {
+                            cfg.upstreams.get(key).and_then(|u| u.access.as_ref())
+                        }
+                    })
+                    .map(|a| AdminUpstreamAccessSummary {
+                        policy: format!("{:?}", a.policy),
+                        require_auth: a.require_auth,
+                        allowed_roles: a.allowed_roles.clone(),
+                        allowed_cidrs: a.allowed_cidrs.clone(),
+                        attestation: a.attestation,
+                    })
+                    .or_else(|| {
+                        pool.access.as_ref().map(|a| AdminUpstreamAccessSummary {
+                            policy: format!("{:?}", a.policy),
+                            require_auth: a.require_auth,
+                            allowed_roles: a.allowed_roles.clone(),
+                            allowed_cidrs: vec![],
+                            attestation: a.attestation,
+                        })
+                    });
+
+                upstream_pools.push(AdminUpstreamPoolSecuritySummary {
+                    name: key.clone(),
+                    algorithm: format!("{:?}", pool.algorithm),
+                    targets: (**pool.targets.load()).clone(),
+                    backends: pool.backends().into_iter().map(|b| b.to_string()).collect(),
+                    shards: pool.shards.clone(),
+                    access: access_summary,
+                });
+            }
+            upstream_pools.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+
+        let (active_tokens, total_tokens) = if let Some(ref registry) = self.service_tokens {
+            let list = registry.list_tokens();
+            let active = list.iter().filter(|t| !t.revoked).count();
+            (active, list.len())
+        } else {
+            (0, 0)
+        };
+
+        let config_store_backend = self
+            .config_store
+            .as_ref()
+            .map(|s| s.backend_name().to_string())
+            .unwrap_or_else(|| "none".to_string());
+
+        let admin_auth_required = std::env::var("SPECTRA_ADMIN_TOKEN")
+            .ok()
+            .or_else(|| std::env::var("SPECTRA_DEPLOY_TOKEN").ok())
+            .or_else(|| std::env::var("SPECTRAGQL_DEPLOY_TOKEN").ok())
+            .or_else(|| self.config.deploy_token.clone())
+            .is_some();
+
+        AdminSecuritySummaryResponse {
+            global_interceptors,
+            rbac_interceptors,
+            upstream_pools,
+            active_service_tokens_count: active_tokens,
+            total_service_tokens_count: total_tokens,
+            config_store_backend,
+            admin_auth_required,
+        }
+    }
+
+    async fn handle_security_summary(&self, session: &mut Session) -> pingora::Result<bool> {
+        let summary = self.build_security_summary();
+        self.respond_json(session, 200, &summary).await
+    }
+
+    async fn handle_security_ui(&self, session: &mut Session) -> pingora::Result<bool> {
+        let body_bytes = SECURITY_HTML.as_bytes();
+        let mut header = ResponseHeader::build(200, None)?;
+        let _ = header.insert_header("content-type", "text/html; charset=utf-8");
+        let _ = header.insert_header("content-length", body_bytes.len().to_string());
+        let _ = header.insert_header("cache-control", "no-cache");
+        if let Err(e) = session.write_response_header(Box::new(header), false).await {
+            log::debug!("Client disconnected before security UI header write: {}", e);
+            return Ok(true);
+        }
+        if let Err(e) = session
+            .write_response_body(Some(bytes::Bytes::from_static(body_bytes)), true)
+            .await
+        {
+            log::debug!("Client disconnected before security UI body write: {}", e);
+        }
+        Ok(true)
+    }
+
     async fn handle_not_found(&self, session: &mut Session, path: &str) -> pingora::Result<bool> {
         let body = serde_json::json!({
             "error": "Not Found",
@@ -1817,8 +1995,9 @@ mod tests {
         assert!(ADMIN_HTML.contains("Admin UI Settings &amp; Authentication"));
         assert!(ADMIN_HTML.contains("toast-notification"));
         assert!(ADMIN_HTML.contains("/admin/api/v1/tokens"));
-        assert!(ADMIN_HTML.contains("tokens-modal"));
-        assert!(ADMIN_HTML.contains("Service Tokens &amp; Instant Revocation"));
+        assert!(ADMIN_HTML.contains("/admin/security"));
+        assert!(!ADMIN_HTML.contains("id=\"tokens-modal\""));
+        assert!(!ADMIN_HTML.contains("id=\"config-auth-token\""));
         assert!(ADMIN_HTML.contains("/admin/api/v1/schedules"));
         assert!(ADMIN_HTML.contains("/admin/api/v1/scheduler"));
         assert!(ADMIN_HTML.contains("schedules-modal"));
@@ -2040,5 +2219,106 @@ mod tests {
         assert!(json_str.contains("\"CloudEventsHeaders\""));
 
         generator.invalidate();
+    }
+
+    #[test]
+    fn test_security_workbench_embedding_and_summary() {
+        // 1. Verify SECURITY_HTML embeds all 4 separated workbench tabs and JS
+        assert!(SECURITY_HTML.contains("id=\"panel-tokens\""));
+        assert!(SECURITY_HTML.contains("id=\"panel-rbac\""));
+        assert!(SECURITY_HTML.contains("id=\"panel-upstreams\""));
+        assert!(SECURITY_HTML.contains("id=\"panel-identity\""));
+        assert!(SECURITY_HTML.contains("/admin/api/v1/security"));
+        assert!(SECURITY_HTML.contains("submitSecCreateToken"));
+
+        // 2. Verify AdminRouter matches /admin/security and /admin/api/v1/security
+        let router = AdminRouter::new("/admin");
+        assert!(matches!(
+            router.match_route(&http::Method::GET, "/admin/security"),
+            Some((AdminRoute::SecurityUi, _))
+        ));
+        assert!(matches!(
+            router.match_route(&http::Method::GET, "/admin/api/v1/security"),
+            Some((AdminRoute::SecuritySummary, _))
+        ));
+
+        // 3. Verify build_security_summary reports RBAC + Upstream Zero-Trust without leaking secrets
+        let toml_cfg = r#"
+bind_addr = "0.0.0.0:8000"
+
+[upstream]
+addr = "127.0.0.1:4000"
+name = "default"
+
+[upstreams.billing]
+addr = "127.0.0.1:5001"
+name = "billing"
+
+[upstreams.billing.access]
+policy = "deny_unlisted"
+require_auth = true
+allowed_roles = ["finance_admin"]
+allowed_cidrs = ["10.0.0.0/8"]
+
+[gql]
+paths = "/graphql"
+interceptors = ["rbac_guard"]
+
+[interceptors.rbac_guard]
+stage = "request"
+type = "rbac"
+secret = "super_secret_hmac_must_never_leak"
+mutations_default = "deny_unlisted"
+queries_default = "allow_authenticated"
+unauthenticated_ops = ["publicHealth"]
+
+[interceptors.rbac_guard.roles]
+finance_admin = ["chargeCustomer"]
+"#;
+        let cfg = SpectraConfig::from_toml_str(toml_cfg).unwrap();
+        let registry = Arc::new(crate::core::service_tokens::ServiceTokenRegistry::new());
+        registry.create_token_with_upstreams(
+            "billing-bot",
+            Some("acme".to_string()),
+            vec!["billing".to_string()],
+            vec!["chargeCustomer".to_string()],
+        );
+        let ds = Arc::new(arc_swap::ArcSwap::from_pointee(
+            DynamicGatewayState::new_from_config_with_tokens(
+                &cfg,
+                toml_cfg.to_string(),
+                1,
+                registry.clone(),
+            )
+            .unwrap(),
+        ));
+
+        let engine = AdminEngine::new(
+            cfg.admin.clone(),
+            &cfg,
+            Arc::new(HashMap::new()),
+            Arc::new(cfg.gql.routes.clone()),
+            Arc::new(TrafficRecorder::new(10)),
+            Arc::new(WorkerRegistry::default()),
+        )
+        .with_dynamic_state(ds)
+        .with_service_tokens(registry);
+
+        let summary = engine.build_security_summary();
+        let json = serde_json::to_string(&summary).unwrap();
+        assert!(!json.contains("super_secret_hmac_must_never_leak"), "HMAC secret must NEVER be leaked");
+        assert_eq!(summary.active_service_tokens_count, 1);
+        assert_eq!(summary.rbac_interceptors.len(), 1);
+        assert_eq!(summary.rbac_interceptors[0].provider_type, "hmac");
+        assert_eq!(summary.rbac_interceptors[0].mutations_default, "deny_unlisted");
+
+        let billing_pool = summary
+            .upstream_pools
+            .iter()
+            .find(|p| p.name == "billing")
+            .expect("billing pool summary present");
+        let access = billing_pool.access.as_ref().expect("billing access present");
+        assert_eq!(access.policy, "DenyUnlisted");
+        assert_eq!(access.allowed_cidrs, vec!["10.0.0.0/8"]);
     }
 }

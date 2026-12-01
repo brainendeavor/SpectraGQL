@@ -35,11 +35,13 @@ function getAppBadge(appId) {
   if (!appId || appId === 'default') {
     return '<span class="pill pill-app-default">default</span>';
   }
-  const lower = appId.toLowerCase();
-  let pillClass = 'pill-app-default';
-  if (lower.includes('coeval')) pillClass = 'pill-app-coeval';
-  else if (lower.includes('humanbase')) pillClass = 'pill-app-humanbase';
-  return `<span class="pill ${pillClass}">🏢 ${escapeHtml(appId)}</span>`;
+  let hash = 0;
+  for (let i = 0; i < appId.length; i++) {
+    hash = ((hash << 5) - hash) + appId.charCodeAt(i);
+    hash |= 0;
+  }
+  const hue = Math.abs(hash) % 360;
+  return `<span class="pill" style="background: hsla(${hue}, 70%, 55%, 0.14); color: hsl(${hue}, 80%, 72%); border: 1px solid hsla(${hue}, 70%, 55%, 0.35);">🏢 ${escapeHtml(appId)}</span>`;
 }
 
 function showToast(msg, type = 'info') {
@@ -179,7 +181,7 @@ function updateAuthUIState(verified = null) {
       dot.style.background = '#3fb950';
       dot.style.boxShadow = '0 0 6px rgba(63, 185, 80, 0.6)';
     }
-    if (label) label.innerText = 'Admin Auth';
+    if (label) label.innerText = 'Settings';
   } else if (authRequired) {
     if (dot) {
       dot.style.background = '#e3b341';
@@ -191,7 +193,7 @@ function updateAuthUIState(verified = null) {
       dot.style.background = 'var(--text-muted)';
       dot.style.boxShadow = 'none';
     }
-    if (label) label.innerText = 'Admin Auth';
+    if (label) label.innerText = 'Settings';
   }
 
   const modalInput = document.getElementById('admin-token-input');
@@ -466,7 +468,7 @@ window.addEventListener('keydown', (e) => {
     toggleHelpModal();
   } else if (e.key === 'k') {
     e.preventDefault();
-    toggleTokensModal();
+    window.open('/admin/security', '_blank', 'noopener,noreferrer');
   } else if (e.key === 'j') {
     e.preventDefault();
     toggleSchedulesModal();

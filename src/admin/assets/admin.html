@@ -15,17 +15,17 @@
         <button class="btn" onclick="openConfigModal()" style="font-size: 12px; padding: 4px 10px; display: flex; align-items: center; gap: 6px;" title="Gateway Configuration (c)">
           ⚙️ Config <kbd>c</kbd>
         </button>
-        <button class="btn" onclick="openTokensModal()" id="btn-tokens-header" style="font-size: 12px; padding: 4px 10px; display: flex; align-items: center; gap: 6px;" title="Service Tokens &amp; Instant Revocation (k)">
-          <span>🔑</span> <span id="header-tokens-label">Service Tokens</span> <span id="header-tokens-badge" class="pill" style="display: none; font-size: 10px; padding: 1px 6px; background: rgba(56, 189, 248, 0.15); color: #38bdf8;">0</span> <kbd>k</kbd>
-        </button>
+        <a href="/admin/security" target="_blank" rel="noopener noreferrer" class="btn" id="btn-security-header" style="font-size: 12px; padding: 4px 10px; display: flex; align-items: center; gap: 6px; text-decoration: none;" title="Open Security, Service Tokens, RBAC &amp; Upstream Zero-Trust Workbench (k)">
+          <span>🛡️</span> <span id="header-tokens-label">Security &amp; Tokens</span> <span id="header-tokens-badge" class="pill" style="display: none; font-size: 10px; padding: 1px 6px; background: rgba(56, 189, 248, 0.15); color: #38bdf8;">0</span> <span style="font-size: 11px;">↗</span> <kbd>k</kbd>
+        </a>
         <button class="btn" onclick="openSchedulesModal()" id="btn-schedules-header" style="font-size: 12px; padding: 4px 10px; display: flex; align-items: center; gap: 6px;" title="Scheduled Jobs &amp; Dkron (j)">
           <span>⏱️</span> <span id="header-schedules-label">Schedules</span> <span id="header-schedules-badge" class="pill" style="display: none; font-size: 10px; padding: 1px 6px; background: rgba(168, 85, 247, 0.15); color: #c084fc;">0</span> <kbd>j</kbd>
         </button>
         <a href="/admin/asyncapi" target="_blank" rel="noopener noreferrer" class="btn" id="btn-asyncapi-header" style="font-size: 12px; padding: 4px 10px; display: flex; align-items: center; gap: 6px; text-decoration: none;" title="Open AsyncAPI 3.0 Contract Explorer in a new tab (v)">
           <span>📑</span> <span id="header-asyncapi-label">AsyncAPI 3.0</span> <span id="header-asyncapi-badge" class="pill" style="display: none; font-size: 10px; padding: 1px 6px; background: rgba(56, 189, 248, 0.15); color: #38bdf8;">0</span> <span style="font-size: 11px;">↗</span> <kbd>v</kbd>
         </a>
-        <button class="btn" onclick="openAdminSettingsModal()" id="btn-admin-auth-header" style="font-size: 12px; padding: 4px 10px; display: flex; align-items: center; gap: 6px;" title="Admin UI Settings &amp; Auth (a)">
-          <span>🛡️</span> <span id="header-auth-label">Admin Auth</span> <span id="header-auth-dot" style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); transition: background 0.3s;"></span> <kbd>a</kbd>
+        <button class="btn" onclick="openAdminSettingsModal()" id="btn-admin-auth-header" style="font-size: 12px; padding: 4px 10px; display: flex; align-items: center; gap: 6px;" title="Appliance Settings &amp; Control Plane Auth (a)">
+          <span>🔧</span> <span id="header-auth-label">Settings</span> <span id="header-auth-dot" style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); transition: background 0.3s;"></span> <kbd>a</kbd>
         </button>
         <button class="btn" onclick="openHelpModal()" style="font-size: 12px; padding: 4px 10px; display: flex; align-items: center; gap: 6px;" title="Appliance Help &amp; Shortcuts (?)">
           Help <kbd>?</kbd>
@@ -356,11 +356,10 @@
         <textarea id="config-editor-textarea" spellcheck="false" style="width: 100%; height: 100%; resize: none; background: transparent; color: #7ee787; border: none; outline: none; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; line-height: 1.5; white-space: pre; tab-size: 2;" placeholder="# Loading configuration TOML..."></textarea>
       </div>
 
-      <!-- Auth Token Input & Action Toolbar -->
+      <!-- Action Toolbar -->
       <div style="padding: 12px 20px; background: #161b22; border-top: 1px solid #30363d; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
-        <div style="display: flex; align-items: center; gap: 8px;">
-          <label for="config-auth-token" style="font-size: 12px; color: var(--text-muted); font-weight: 500;" title="Enter the secret SPECTRA_ADMIN_TOKEN configured in your server environment variables to authorize saving changes.">🔑 Auth Token:</label>
-          <input type="password" id="config-auth-token" class="filter-input" placeholder="SPECTRA_ADMIN_TOKEN" style="padding: 4px 8px; font-size: 12px; width: 190px;" title="Provide your server's SPECTRA_ADMIN_TOKEN env var to authenticate this save request.">
+        <div style="font-size: 12px; color: var(--text-muted);">
+          Control plane auth token is managed in <button type="button" class="btn btn-sm" onclick="openAdminSettingsModal()" style="padding: 2px 7px; font-size: 11px;">🔧 Settings</button>
         </div>
         <div style="display: flex; gap: 8px; align-items: center;">
           <button class="btn btn-sm" onclick="closeConfigModal()" style="background:#21262d; color:#c9d1d9;">Cancel</button>
@@ -369,149 +368,6 @@
           <button class="btn btn-sm" onclick="validateConfigCandidate()">🔍 Validate</button>
           <button class="btn btn-sm btn-primary" onclick="saveAndHotReloadConfig()">💾 Save &amp; Hot Reload</button>
         </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Service Tokens Modal -->
-  <div id="tokens-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.8); z-index:9999; justify-content:center; align-items:center; backdrop-filter:blur(4px);" onclick="if(event.target===this) closeTokensModal()">
-    <div style="width: 880px; max-width: 95vw; max-height: 90vh; display: flex; flex-direction: column; background: #0d1117; border: 1px solid #30363d; border-radius: 10px; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.85); overflow: hidden; box-sizing: border-box;">
-      <!-- Header -->
-      <div style="padding: 14px 20px; border-bottom: 1px solid #30363d; display: flex; justify-content: space-between; align-items: center; background: #161b22;">
-        <div>
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <span style="font-size: 18px;">🔑</span>
-            <h3 style="margin: 0; font-size: 16px; color: var(--text-bright);">Service Tokens &amp; Instant Revocation</h3>
-          </div>
-          <div style="font-size: 12px; color: var(--text-muted); margin-top: 3px;">
-            Cryptographic machine tokens for external schedulers, cron jobs, and downstream services with instant lock-free revocation.
-          </div>
-        </div>
-        <button class="btn btn-sm" onclick="closeTokensModal()" style="background:#21262d; color:#c9d1d9; font-weight: bold; padding: 4px 10px;">✕</button>
-      </div>
-
-      <!-- Navigation Tabs & Actions -->
-      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #30363d; padding: 0 20px; background: #0d1117;">
-        <div style="display: flex; gap: 4px;">
-          <button class="modal-tab-btn active" id="tokens-tab-btn-list" onclick="switchTokensTab('list')">Active Tokens (<span id="tokens-active-count">0</span>)</button>
-          <button class="modal-tab-btn" id="tokens-tab-btn-create" onclick="switchTokensTab('create')">+ Generate Token</button>
-        </div>
-        <button class="btn btn-sm" onclick="loadTokensList()" style="font-size: 11px; padding: 3px 8px;" title="Refresh tokens from gateway">↻ Refresh</button>
-      </div>
-
-      <!-- Tab Pane: Token List -->
-      <div id="tokens-pane-list" style="padding: 16px 20px; overflow-y: auto; flex: 1; min-height: 280px; max-height: 60vh;">
-        <!-- Filter bar -->
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 12px;">
-          <input type="text" id="tokens-search-input" class="filter-input" placeholder="Search tokens by name, ID, or operation..." style="width: 100%; font-size: 12px; padding: 6px 10px;" oninput="filterTokensList(this.value)">
-        </div>
-
-        <!-- Tokens Table -->
-        <div style="border: 1px solid #30363d; border-radius: 6px; overflow: hidden; background: #161b22;">
-          <table style="width: 100%; border-collapse: collapse; font-size: 12.5px; text-align: left;">
-            <thead>
-              <tr style="border-bottom: 1px solid #30363d; background: #0d1117; color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em;">
-                <th style="padding: 10px 14px;">Token Name / ID</th>
-                <th style="padding: 10px 14px;">App Scope</th>
-                <th style="padding: 10px 14px;">Secret Prefix</th>
-                <th style="padding: 10px 14px;">Scope (Allowed Operations)</th>
-                <th style="padding: 10px 14px;">Status</th>
-                <th style="padding: 10px 14px;">Created</th>
-                <th style="padding: 10px 14px; text-align: right;">Actions</th>
-              </tr>
-            </thead>
-            <tbody id="tokens-table-body">
-              <tr>
-                <td colspan="7" style="padding: 30px; text-align: center; color: var(--text-muted);">
-                  Loading service tokens...
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- Tab Pane: Create Token -->
-      <div id="tokens-pane-create" style="padding: 20px; overflow-y: auto; flex: 1; display: none; flex-direction: column; gap: 16px;">
-        <!-- Newly Created Token Alert (Hidden by default) -->
-        <div id="token-created-banner" style="display: none; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 8px; padding: 16px; margin-bottom: 8px;">
-          <div style="display: flex; align-items: center; gap: 8px; color: #10b981; font-weight: 700; font-size: 14px;">
-            <span>✅</span> <span>Service Token Created Successfully</span>
-          </div>
-          <p style="margin: 8px 0; font-size: 12px; color: var(--text);">
-            Copy the secret below now. <strong>For security, it is stored as a SHA-256 hash and will NEVER be shown again in plaintext:</strong>
-          </p>
-          <div style="display: flex; gap: 8px; align-items: center; margin: 10px 0;">
-            <input type="text" id="created-token-secret" readonly class="filter-input" style="flex: 1; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px; font-weight: 600; color: #00F0FF; background: #0b1120; border-color: #00F0FF;" value="">
-            <button class="btn btn-sm" onclick="copyCreatedTokenSecret()" id="btn-copy-secret" style="background: #00F0FF; color: #000; font-weight: 700; padding: 6px 14px;">📋 Copy Secret</button>
-          </div>
-          <div style="display: flex; justify-content: flex-end;">
-            <button class="btn btn-sm" onclick="dismissCreatedTokenBanner()" style="font-size: 11px; padding: 4px 10px;">Done &amp; View All Tokens</button>
-          </div>
-        </div>
-
-        <form id="form-create-token" onsubmit="handleCreateTokenSubmit(event)" style="display: flex; flex-direction: column; gap: 16px;">
-          <div>
-            <label style="display: block; font-weight: 600; color: var(--text-bright); margin-bottom: 6px;">
-              Token Friendly Name <span style="color: var(--danger);">*</span>
-            </label>
-            <input type="text" id="create-token-name" required class="filter-input" placeholder="e.g. nightly-billing-cron, stripe-reconcile, dkron-scheduler" style="width: 100%; font-size: 13px; padding: 8px 12px;">
-            <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 4px;">Identifies the worker or cron appliance in audit logs and telemetry traces.</div>
-          </div>
-
-          <div>
-            <label style="display: block; font-weight: 600; color: var(--text-bright); margin-bottom: 6px;">
-              Application Scope
-            </label>
-            <select id="create-token-app" class="filter-input" onchange="onTokenAppScopeChange(this.value)" style="width: 100%; font-size: 13px; padding: 8px 12px; background: #0d1117; color: var(--text);">
-              <option value="">🏢 All Applications (*)</option>
-            </select>
-            <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 4px;">Scopes the token to a single application. Enforced at edge gateway and filters available mutations below.</div>
-          </div>
-
-          <div>
-            <label style="display: block; font-weight: 600; color: var(--text-bright); margin-bottom: 6px;">
-              Operation Allowlist Scope
-            </label>
-            <div style="display: flex; gap: 16px; margin-bottom: 10px; font-size: 13px;">
-              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-                <input type="radio" name="token-scope-mode" value="wildcard" id="scope-mode-wildcard" checked onchange="toggleTokenScopeSelector(false)">
-                <span><strong>Full Access (*)</strong> - Authorized for all GraphQL operations</span>
-              </label>
-              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-                <input type="radio" name="token-scope-mode" value="scoped" id="scope-mode-scoped" onchange="toggleTokenScopeSelector(true)">
-                <span><strong>Scoped Mutations</strong> - Restrict strictly to selected operations</span>
-              </label>
-            </div>
-
-            <!-- Scoped Operations Selector -->
-            <div id="token-scoped-operations-container" style="display: none; border: 1px solid #30363d; border-radius: 6px; padding: 12px; background: #161b22; max-height: 200px; overflow-y: auto;">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                <span style="font-size: 12px; color: var(--text-muted);">Select allowed mutations:</span>
-                <div style="display: flex; gap: 8px;">
-                  <button type="button" class="btn btn-sm" onclick="selectAllTokenOps(true)" style="font-size: 11px; padding: 2px 6px;">Select All</button>
-                  <button type="button" class="btn btn-sm" onclick="selectAllTokenOps(false)" style="font-size: 11px; padding: 2px 6px;">Clear</button>
-                </div>
-              </div>
-              <div id="token-ops-checkbox-list" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; font-size: 12px;">
-                <!-- Populated dynamically from schema -->
-              </div>
-            </div>
-          </div>
-
-          <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; border-top: 1px solid #30363d; padding-top: 14px;">
-            <button type="button" class="btn" onclick="switchTokensTab('list')">Cancel</button>
-            <button type="submit" id="btn-submit-create-token" class="btn btn-primary" style="padding: 8px 18px; font-weight: 600; display: flex; align-items: center; gap: 6px;">
-              🔑 Generate Cryptographic Token
-            </button>
-          </div>
-        </form>
-      </div>
-
-      <!-- Footer / Note -->
-      <div style="padding: 10px 20px; background: #161b22; border-top: 1px solid #30363d; font-size: 11.5px; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center;">
-        <div><span>🔒 Hot-path verified via lock-free ArcSwap and constant-time SHA-256 comparison (&lt; 50ns)</span></div>
-        <div>Press <kbd>Esc</kbd> to dismiss</div>
       </div>
     </div>
   </div>

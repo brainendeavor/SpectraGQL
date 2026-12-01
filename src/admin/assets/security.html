@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SpectraGQL — Security, Service Tokens &amp; Zero-Trust Workbench</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="alternate icon" href="/favicon.ico">
+  <style>
+    :root {
+      --bg-base: #0d1117;
+      --bg-subtle: #161b22;
+      --bg-surface: #21262d;
+      --border-default: #30363d;
+      --border-muted: #21262d;
+      --text-primary: #c9d1d9;
+      --text-bright: #f0f6fc;
+      --text-muted: #8b949e;
+      --accent-cyan: #00F0FF;
+      --accent-blue: #58a6ff;
+      --accent-green: #3fb950;
+      --accent-purple: #bc8cff;
+      --accent-amber: #d29922;
+      --accent-red: #f85149;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg-base);
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border-default);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 20px;
+      gap: 14px;
+      flex-wrap: wrap;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      display: flex;
+      align-items: center;
+    }
+
+    /* Accessible single-row scrolling tablist */
+    .sec-tablist {
+      display: flex;
+      align-items: center;
+      overflow-x: auto;
+      scrollbar-width: none;
+      gap: 4px;
+      background: var(--bg-base);
+      padding: 4px 6px;
+      border-radius: 8px;
+      border: 1px solid var(--border-default);
+      scroll-snap-type: inline proximity;
+    }
+    .sec-tablist::-webkit-scrollbar { display: none; }
+
+    .sec-tablist [role="tab"] {
+      position: relative;
+      flex: none;
+      scroll-snap-align: start;
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      padding: 7px 14px;
+      font-size: 13px;
+      font-weight: 500;
+      border-radius: 6px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      white-space: nowrap;
+      transition: color 0.15s ease, background 0.15s ease;
+    }
+
+    .sec-tablist [role="tab"]:hover {
+      color: var(--text-bright);
+      background: rgba(255, 255, 255, 0.04);
+    }
+
+    /* Selected indicator uses border on ::after (forced-colors safe, zero layout shift) */
+    .sec-tablist [role="tab"][aria-selected="true"] {
+      color: var(--accent-cyan);
+      background: rgba(0, 240, 255, 0.07);
+    }
+
+    .sec-tablist [role="tab"][aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 8px 0;
+      border-block-end: 2px solid var(--accent-cyan);
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .btn {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      border: 1px solid var(--border-default);
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .btn:hover { background: #30363d; border-color: #8b949e; }
+    .btn-primary { background: #1f6feb; border-color: #388bfd; color: #fff; font-weight: 600; }
+    .btn-primary:hover { background: #388bfd; }
+    .btn-cyan { background: var(--accent-cyan); border-color: var(--accent-cyan); color: #000; font-weight: 700; }
+    .btn-cyan:hover { opacity: 0.9; }
+    .btn-danger { background: rgba(248, 81, 73, 0.12); border-color: rgba(248, 81, 73, 0.4); color: var(--accent-red); }
+    .btn-danger:hover { background: rgba(248, 81, 73, 0.22); }
+    .btn-sm { padding: 4px 9px; font-size: 11.5px; }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+    }
+    .pill-cyan { background: rgba(0, 240, 255, 0.14); color: var(--accent-cyan); border: 1px solid rgba(0, 240, 255, 0.35); }
+    .pill-green { background: rgba(63, 185, 80, 0.15); color: var(--accent-green); border: 1px solid rgba(63, 185, 80, 0.35); }
+    .pill-amber { background: rgba(210, 153, 34, 0.15); color: var(--accent-amber); border: 1px solid rgba(210, 153, 34, 0.4); }
+    .pill-red { background: rgba(248, 81, 73, 0.15); color: var(--accent-red); border: 1px solid rgba(248, 81, 73, 0.4); }
+    .pill-purple { background: rgba(188, 140, 255, 0.15); color: var(--accent-purple); border: 1px solid rgba(188, 140, 255, 0.35); }
+    .pill-muted { background: rgba(139, 148, 158, 0.15); color: var(--text-muted); border: 1px solid rgba(139, 148, 158, 0.3); }
+
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+      padding: 16px 24px 0;
+      max-width: 1520px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    .kpi-card {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-default);
+      border-radius: 8px;
+      padding: 12px 16px;
+    }
+    .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); font-weight: 600; }
+    .kpi-value { font-size: 20px; font-weight: 700; color: var(--text-bright); margin-top: 4px; }
+    .kpi-meta { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+
+    /* Main panels area: no gap so hidden="until-found" panels never leave empty strips */
+    main {
+      flex: 1;
+      max-width: 1520px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    .panel-inner {
+      padding: 20px 24px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .card {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-default);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .card-header {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border-default);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      background: rgba(255, 255, 255, 0.015);
+    }
+
+    .card-title { font-size: 15px; font-weight: 700; color: var(--text-bright); }
+    .card-subtitle { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+    .card-body { padding: 16px 18px; }
+
+    .input, .select {
+      background: var(--bg-base);
+      color: var(--text-bright);
+      border: 1px solid var(--border-default);
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-size: 13px;
+      outline: none;
+    }
+    .input:focus, .select:focus { border-color: var(--accent-cyan); }
+
+    /* Responsive accessible table wrapper */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(560px, 65vh);
+      container-type: inline-size;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 12.5px;
+      text-align: left;
+    }
+
+    thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+      background: var(--bg-base);
+    }
+
+    th {
+      padding: 10px 14px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border-default);
+      background: var(--bg-base);
+      white-space: nowrap;
+    }
+
+    td {
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border-muted);
+      vertical-align: top;
+    }
+
+    tbody tr:hover { background: rgba(255, 255, 255, 0.02); }
+
+    @container (width < 640px) {
+      table, thead, tbody, tr, th, td { display: block; }
+      thead { display: none; }
+      tr {
+        margin-block-end: 12px;
+        border: 1px solid var(--border-default);
+        border-radius: 6px;
+        padding: 8px;
+        background: var(--bg-base);
+      }
+      td { border-bottom: none; padding: 4px 8px; }
+      td[data-label]::before {
+        content: attr(data-label) ": ";
+        font-weight: 600;
+        color: var(--text-muted);
+      }
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+    }
+
+    .checkbox-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+      gap: 6px;
+      background: var(--bg-base);
+      border: 1px solid var(--border-default);
+      border-radius: 6px;
+      padding: 10px;
+      max-height: 170px;
+      overflow-y: auto;
+      font-size: 12px;
+    }
+
+    .alert-banner {
+      padding: 12px 16px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .alert-amber { background: rgba(210, 153, 34, 0.1); border: 1px solid rgba(210, 153, 34, 0.4); color: #e3b341; }
+    .alert-green { background: rgba(63, 185, 80, 0.1); border: 1px solid rgba(63, 185, 80, 0.4); color: var(--accent-green); }
+
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+
+    .pool-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+      gap: 14px;
+    }
+
+    .pool-card {
+      background: var(--bg-base);
+      border: 1px solid var(--border-default);
+      border-radius: 8px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    #sec-toast {
+      display: none;
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      z-index: 9999;
+      padding: 10px 18px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand-group">
+      <svg viewBox="0 0 512 512" width="28" height="28" style="filter: drop-shadow(0 0 6px rgba(0, 240, 255, 0.4)); flex-shrink: 0;">
+        <polygon points="158.9,51 429.8,51 336.2,153 206.3,153 285.6,205 203.7,286.9 75,205" fill="#FFFFFF"/>
+        <polygon points="312.9,221.9 437,302.5 349.2,461 87.4,461 181,356.4 310.9,356.4 233.6,302.5" fill="#00F0FF"/>
+      </svg>
+      <div class="brand-title">
+        <span style="color: #fff;">SPECTRA</span><span style="color: var(--accent-cyan); margin-left: 2px;">GQL</span>
+        <span class="pill pill-cyan" style="margin-left: 10px;">Security &amp; Zero-Trust</span>
+      </div>
+    </div>
+
+    <div class="sec-tablist" role="tablist" aria-label="Security workbench sections">
+      <button type="button" role="tab" id="tab-tokens" data-tab="tokens" aria-selected="true">
+        <span>🔑</span> Service Tokens <span id="tab-badge-tokens" class="pill pill-cyan">0</span>
+      </button>
+      <button type="button" role="tab" id="tab-rbac" data-tab="rbac" aria-selected="false">
+        <span>🔐</span> RBAC Role Matrix <span id="tab-badge-rbac" class="pill pill-muted">0</span>
+      </button>
+      <button type="button" role="tab" id="tab-upstreams" data-tab="upstreams" aria-selected="false">
+        <span>🌐</span> Upstream Zero-Trust <span id="tab-badge-upstreams" class="pill pill-muted">0</span>
+      </button>
+      <button type="button" role="tab" id="tab-identity" data-tab="identity" aria-selected="false">
+        <span>🆔</span> Identity &amp; JWKS
+      </button>
+    </div>
+
+    <div class="header-actions">
+      <button type="button" class="btn btn-sm" onclick="refreshSecurityWorkbench()">↻ Refresh</button>
+      <a href="/admin" class="btn btn-sm">← Dashboard</a>
+    </div>
+  </header>
+
+  <section class="kpi-strip" aria-label="Security posture overview">
+    <div class="kpi-card">
+      <div class="kpi-label">Active M2M Service Tokens</div>
+      <div class="kpi-value" id="kpi-sec-tokens">--</div>
+      <div class="kpi-meta" id="kpi-sec-store">Store: --</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">RBAC Policy Posture</div>
+      <div class="kpi-value" id="kpi-sec-rbac-mode" style="font-size: 16px;">--</div>
+      <div class="kpi-meta" id="kpi-sec-rbac-meta">Global &amp; route guards</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Zero-Trust Upstream Pools</div>
+      <div class="kpi-value" id="kpi-sec-pools">--</div>
+      <div class="kpi-meta" id="kpi-sec-pools-meta">Protected / total pools</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Control Plane Auth</div>
+      <div class="kpi-value" id="kpi-sec-admin-auth" style="font-size: 16px;">--</div>
+      <div class="kpi-meta">SPECTRA_ADMIN_TOKEN status</div>
+    </div>
+  </section>
+
+  <main>
+    <!-- TAB 1: M2M SERVICE TOKENS -->
+    <div role="tabpanel" id="panel-tokens" aria-labelledby="tab-tokens">
+      <div class="panel-inner">
+        <!-- Newly Created Secret Banner -->
+        <div id="sec-token-created-banner" class="alert-banner alert-green" style="display: none; flex-direction: column;">
+          <div style="display: flex; justify-content: space-between; width: 100%; align-items: center;">
+            <strong>✅ Service Token Generated &amp; Synced</strong>
+            <button type="button" class="btn btn-sm" onclick="dismissSecCreatedBanner()">Dismiss</button>
+          </div>
+          <div style="font-size: 12px; color: var(--text-primary);">
+            Copy this secret now — it is stored strictly as a SHA-256 hash and will never be shown again:
+          </div>
+          <div style="display: flex; gap: 8px; width: 100%;">
+            <input type="text" id="sec-created-secret" readonly class="input mono" style="flex: 1; color: var(--accent-cyan); font-weight: 700;">
+            <button type="button" class="btn btn-cyan btn-sm" onclick="copySecCreatedSecret()">📋 Copy Secret</button>
+          </div>
+        </div>
+
+        <!-- Generate Scoped Token Card -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Generate 3D-Scoped Service Token</div>
+              <div class="card-subtitle">Constrain machine credentials by Application, Upstream Pool, and GraphQL Operations. Persists automatically to the active ConfigStore.</div>
+            </div>
+            <button type="button" class="btn btn-sm" id="btn-toggle-token-form" onclick="toggleCreateTokenForm()">+ New Token</button>
+          </div>
+          <div id="sec-create-token-body" class="card-body" style="display: none;">
+            <form id="sec-create-token-form" onsubmit="submitSecCreateToken(event)" style="display: flex; flex-direction: column; gap: 14px;">
+              <div class="form-grid">
+                <div>
+                  <label for="sec-token-name" style="display: block; font-weight: 600; font-size: 12px; margin-bottom: 5px;">Token Name *</label>
+                  <input id="sec-token-name" type="text" required class="input" style="width: 100%;" placeholder="e.g. billing-reconciler, nightly-cron">
+                </div>
+                <div>
+                  <label for="sec-token-app" style="display: block; font-weight: 600; font-size: 12px; margin-bottom: 5px;">1. Application Scope</label>
+                  <select id="sec-token-app" class="select" style="width: 100%;">
+                    <option value="">All Applications (*)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                  <label style="font-weight: 600; font-size: 12px;">2. Upstream Pool Scope (leave unchecked for All `*`)</label>
+                  <button type="button" class="btn btn-sm" onclick="clearCheckboxes('#sec-token-upstreams')">Clear</button>
+                </div>
+                <div id="sec-token-upstreams" class="checkbox-grid"></div>
+              </div>
+
+              <div>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                  <label style="font-weight: 600; font-size: 12px;">3. Operation Allowlist (leave unchecked for Full Access `*`)</label>
+                  <div style="display: flex; gap: 6px;">
+                    <button type="button" class="btn btn-sm" onclick="setCheckboxes('#sec-token-ops', true)">Select All</button>
+                    <button type="button" class="btn btn-sm" onclick="clearCheckboxes('#sec-token-ops')">Clear (*)</button>
+                  </div>
+                </div>
+                <div id="sec-token-ops" class="checkbox-grid"></div>
+              </div>
+
+              <div style="display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--border-muted); padding-top: 12px;">
+                <button type="button" class="btn btn-sm" onclick="toggleCreateTokenForm(false)">Cancel</button>
+                <button type="submit" id="btn-sec-submit-token" class="btn btn-primary btn-sm">🔑 Generate &amp; Persist Token</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <!-- Active & Revoked Tokens Table -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Machine Service Tokens</div>
+              <div class="card-subtitle">Verified on the hot path via lock-free ArcSwap + constant-time SHA-256 (&lt; 0.3 µs).</div>
+            </div>
+            <input type="text" id="sec-tokens-search" class="input" placeholder="Search by name, app, upstream, or operation..." style="width: 300px;" oninput="renderSecTokensTable()">
+          </div>
+          <div tabindex="0" role="region" aria-label="Service tokens table" class="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Token Name / ID</th>
+                  <th>App Scope</th>
+                  <th>Upstream Pool Scope</th>
+                  <th>Allowed Operations</th>
+                  <th>Secret Prefix</th>
+                  <th>Status</th>
+                  <th style="text-align: right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="sec-tokens-tbody">
+                <tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 28px;">Loading service tokens...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: RBAC ROLE MATRIX -->
+    <div role="tabpanel" id="panel-rbac" aria-labelledby="tab-rbac" hidden="until-found">
+      <div class="panel-inner">
+        <div id="sec-rbac-audit-warning" class="alert-banner alert-amber" style="display: none;">
+          <div>
+            <strong>⚠️ Audit-Only Mode Detected:</strong> One or more RBAC guards are running in <code>audit_only</code> mode (logging warnings without blocking unauthorized mutations). Switch <code>mutations_default = "deny_unlisted"</code> in Config when ready for production enforcement.
+          </div>
+        </div>
+
+        <div id="sec-rbac-container" style="display: flex; flex-direction: column; gap: 16px;">
+          <div class="card"><div class="card-body" style="color: var(--text-muted);">Loading RBAC configuration...</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: UPSTREAM ZERO-TRUST POOLS -->
+    <div role="tabpanel" id="panel-upstreams" aria-labelledby="tab-upstreams" hidden="until-found">
+      <div class="panel-inner">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Upstream Pools &amp; Zero-Trust Access Guards</div>
+              <div class="card-subtitle">Pre-connect Pingora gatekeeper policies (`[upstreams.&lt;name&gt;.access]`). Unconfigured pools incur zero hot-path overhead.</div>
+            </div>
+            <input type="text" id="sec-pools-search" class="input" placeholder="Filter pools by name, CIDR, or role..." style="width: 280px;" oninput="renderSecPools()">
+          </div>
+          <div class="card-body">
+            <div id="sec-pools-grid" class="pool-grid">
+              <div style="color: var(--text-muted);">Loading upstream pools...</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 4: IDENTITY & JWKS -->
+    <div role="tabpanel" id="panel-identity" aria-labelledby="tab-identity" hidden="until-found">
+      <div class="panel-inner">
+        <div id="sec-identity-container" style="display: flex; flex-direction: column; gap: 16px;">
+          <div class="card"><div class="card-body" style="color: var(--text-muted);">Loading identity provider details...</div></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <div id="sec-toast"></div>
