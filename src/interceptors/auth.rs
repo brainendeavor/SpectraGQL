@@ -1047,6 +1047,90 @@ mod tests {
     }
 
     #[test]
+    fn test_spectraflux_authn_eddsa_jwks_and_app_id_claims_interop() {
+        use ring::rand::SystemRandom;
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+
+        let rng = SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).expect("ed25519 keygen");
+        let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("ed25519 load");
+        let x_b64 = URL_SAFE_NO_PAD.encode(pair.public_key().as_ref());
+        let kid = "ed_flux_01937f";
+
+        // JWKS payload matching SpectraFlux `/authn/.well-known/jwks.json`
+        let jwks_json = serde_json::json!({
+            "keys": [{
+                "kty": "OKP",
+                "crv": "Ed25519",
+                "use": "sig",
+                "alg": "EdDSA",
+                "kid": kid,
+                "x": x_b64
+            }]
+        });
+        let keys = parse_jwks_from_json(&jwks_json).expect("JWKS parse");
+
+        // Mint a JWT matching SpectraFlux `AccessTokenClaims`
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let header = serde_json::json!({ "alg": "EdDSA", "typ": "JWT", "kid": kid });
+        let sub_uuid = uuid::Uuid::now_v7().to_string();
+        let payload = serde_json::json!({
+            "iss": "https://auth.example.com",
+            "sub": sub_uuid,
+            "iat": now,
+            "nbf": now,
+            "exp": now + 900,
+            "jti": uuid::Uuid::now_v7().to_string(),
+            "sid": uuid::Uuid::now_v7().to_string(),
+            "email": "alice@example.com",
+            "email_verified": true,
+            "app_id": "example_app",
+            "roles": ["member", "editor"],
+            "permissions": ["docs:write"]
+        });
+        let h_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
+        let p_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload).unwrap());
+        let signing_input = format!("{}.{}", h_b64, p_b64);
+        let sig_b64 = URL_SAFE_NO_PAD.encode(pair.sign(signing_input.as_bytes()).as_ref());
+        let jwt = format!("{}.{}", signing_input, sig_b64);
+
+        let provider = AuthProvider::jwks("http://127.0.0.1:8081/authn/.well-known/jwks.json", Duration::from_secs(300));
+        provider.set_jwks_keys(keys);
+
+        let rbac = RbacRequestInterceptor::new()
+            .with_provider(provider)
+            .with_claims_mapping(ClaimsMapping {
+                subject_path: "sub".to_string(),
+                tenant_path: Some("app_id".to_string()),
+                roles_path: "roles".to_string(),
+                permissions_path: Some("permissions".to_string()),
+            })
+            .with_policies(PolicyMode::DenyUnlisted, PolicyMode::DenyUnlisted)
+            .grant_role("editor", ["updateDoc"]);
+
+        let mut ctx = InterceptorContext::new(uuid::Uuid::now_v7(), crate::core::clock::HlcTimestamp::new(0, 0));
+        ctx.operation_name = Some("updateDoc".to_string());
+        ctx.operation_type = Some(GraphQLOperationType::Mutation);
+
+        let req = http::Request::builder()
+            .header("Authorization", format!("Bearer {}", jwt))
+            .body(())
+            .unwrap();
+        let (mut parts, _) = req.into_parts();
+
+        let verdict = rbac.intercept_request(&mut ctx, &mut parts, "{}");
+        assert!(matches!(verdict, InterceptorVerdict::Pass), "Expected EdDSA SpectraFlux JWT to pass RBAC");
+        let claims = ctx.claims.expect("claims populated");
+        assert_eq!(claims.subject.as_deref(), Some(sub_uuid.as_str()));
+        assert_eq!(claims.tenant_id.as_deref(), Some("example_app"));
+        assert!(claims.roles.contains(&"editor".to_string()));
+        assert!(claims.permissions.contains(&"docs:write".to_string()));
+    }
+
+    #[test]
     fn test_rbac_interceptor_with_service_tokens() {
         let registry = Arc::new(crate::core::service_tokens::ServiceTokenRegistry::new());
         let (tok_cfg, secret) = registry.create_token(

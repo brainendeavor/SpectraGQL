@@ -1396,8 +1396,8 @@ impl ProxyHttp for CompositeServiceProxy {
         {
             log::warn!("Failed to append x-spectra-hlc: {}", e);
         }
-        if let Err(e) = req.append_header("x-spectra-app", &ctx.proxy_context.app_id) {
-            log::warn!("Failed to append x-spectra-app: {}", e);
+        if let Err(e) = req.insert_header("x-spectra-app", &ctx.proxy_context.app_id) {
+            log::warn!("Failed to set x-spectra-app: {}", e);
         }
 
         // 4. Check for explicit Idempotency-Key in request headers
