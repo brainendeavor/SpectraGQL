@@ -205,7 +205,7 @@ app.post("/graphql", async (c) => {
 
 ## 5. Security & Authentication
 
-If your SpectraGQL administrative endpoints are protected with an administrative token (`[admin] token = "..."` or `SPECTRA_ADMIN_TOKEN`):
+If your SpectraGQL administrative endpoints are protected with an administrative token (`SPECTRA_ADMIN_TOKEN`, `SPECTRA_DEPLOY_TOKEN`, or `[admin] deploy_token = "..."` — see [auth-and-rbac.md](auth-and-rbac.md#52-admin-control-plane-security-admin)):
 
 1. Export the token in your upstream service's environment:
    ```bash

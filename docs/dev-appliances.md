@@ -135,9 +135,14 @@ Administrative endpoints are designed as clean, zero-overhead REST APIs:
 | `/admin/api/v1/schema/refresh` | `POST` | Triggers an immediate re-fetch of upstream GraphQL introspection |
 | `/admin/api/v1/subscriptions` | `GET` | Active WebSocket client connections and registered topic subscriptions |
 | `/admin/api/v1/idempotency` | `GET` | In-flight idempotency locks, LRU capacity, and active record count |
-| `/admin/api/v1/security/lockdown`| `POST` | Emergency security lockdown; flips atomic killswitches cluster-wide |
+| `/admin/security` | `GET` | Zero-Trust Security Workbench UI (RBAC, upstream policies, service tokens) |
+| `/admin/api/v1/security` | `GET` | JSON security posture summary (see [auth-and-rbac.md](auth-and-rbac.md)) |
+| `/admin/api/v1/tokens` | `GET` / `POST` | List or mint scoped M2M service tokens (write requires `SPECTRA_ADMIN_TOKEN`) |
 | `/healthz` | `GET` | Instant HTTP 200 liveness probe (does not touch upstream) |
 | `/livez` | `GET` | Broker readiness check probe |
+
+> [!NOTE]
+> Emergency Fluxcell deployer lockdown (`POST /admin/api/v1/security/lockdown`) lives on the **SpectraFlux** chassis (`:8081`) rather than on SpectraGQL.
 
 ### Example: Status Check
 ```bash

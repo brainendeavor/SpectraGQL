@@ -226,7 +226,7 @@ SpectraGQL's WebSocket handler implements the official `graphql-transport-ws` pr
 
 | Client Message | Direction | Payload | Gateway Action |
 | :--- | :--- | :--- | :--- |
-| `connection_init` | Client $\to$ Gateway | Optional `{ "headers": { "Authorization": "..." } }` | Authenticate/ratify credentials. Return `connection_ack` on success, or close with `4401 Unauthorized`. |
+| `connection_init` | Client $\to$ Gateway | Optional `{ "headers": { "Authorization": "..." } }` | Returns `connection_ack`. *(Roadmap note: token verification and `4401 Unauthorized` rejection on `connection_init` are planned but not yet enforced in `ConnectionActor`.)* |
 | `ping` | Client $\leftrightarrow$ Gateway | Optional payload | Echo back `pong` (or send periodic heartbeat `ping` to prevent NAT timeouts). |
 | `subscribe` | Client $\to$ Gateway | `{ "id": "sub_1", "payload": { "query": "...", "variables": {...} } }` | 1. Parse AST with `apollo-parser`.<br>2. Extract subscription root field and arguments.<br>3. Compute broker subject (e.g. `spectra.events.orders.42`).<br>4. Bind consumer listener.<br>5. Register in connection subscription registry. |
 | `next` | Gateway $\to$ Client | `{ "id": "sub_1", "payload": { "data": { ... } } }` | Transmit event payload to client when broker emits message. |

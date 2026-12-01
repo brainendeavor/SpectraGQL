@@ -103,6 +103,7 @@ Located in `src/interceptors/`, interceptors enforce contracts and enable active
 - **`RequestInterceptor`**: Validates inbound GraphQL syntax, operation structure, and required headers prior to upstream forwarding or edge command dispatch.
 - **`ResponseInterceptor`**: Inspects and transforms outbound response bodies to prevent PII leakage or actively shape payloads (anonymization, JSON reshaping) via `InterceptorVerdict`.
 - **`CelRuleEvaluator`**: Sub-microsecond declarative policy evaluation using CNCF/Google Common Expression Language (`cel-rust`), with extensible `RuleEvaluator` trait port.
+- **Zero-Trust AuthN & AuthZ:** Edge OIDC/JWKS (`RS256`/`Ed25519`), `HS256` JWTs, scoped M2M service tokens, operation-level RBAC, CEL ABAC, and upstream pool Zero-Trust policies — see the full **[Authentication & Authorization Guide](docs/auth-and-rbac.md)**.
 
 ### 3. Compile-Time Type-State Security
 SpectraGQL enforces sensitive data redaction at compile time using Rust's type-state pattern:
