@@ -509,6 +509,49 @@ pub struct SpectraAdminConfig {
     pub deploy_token: Option<String>,
 }
 
+/// Resolved binding mode for the SpectraGQL Admin plane (determined strictly at config time).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdminBindMode {
+    Disabled,
+    /// Admin shares the primary proxy listener (`admin.bind_addr == bind_addr`).
+    Shared(std::net::SocketAddr),
+    /// Admin runs on its own dedicated listener (`admin.bind_addr` on a distinct port).
+    Dedicated(std::net::SocketAddr),
+}
+
+impl SpectraAdminConfig {
+    /// Validates `bind_addr` vs `admin.bind_addr` deterministically at config time (never via EADDRINUSE).
+    /// - Identical `SocketAddr` -> `AdminBindMode::Shared`
+    /// - Same port with conflicting IPs (e.g. `0.0.0.0:8000` vs `127.0.0.1:8000`) -> Fail-fast `Err`
+    /// - Distinct port -> `AdminBindMode::Dedicated`
+    pub fn resolve_bind_mode(&self, proxy_bind_addr: &str) -> anyhow::Result<AdminBindMode> {
+        if !self.enabled {
+            return Ok(AdminBindMode::Disabled);
+        }
+        let proxy_sock: std::net::SocketAddr = proxy_bind_addr
+            .parse()
+            .map_err(|e| anyhow::anyhow!("Invalid proxy bind_addr '{}': {}", proxy_bind_addr, e))?;
+        let admin_sock: std::net::SocketAddr = self
+            .bind_addr
+            .parse()
+            .map_err(|e| anyhow::anyhow!("Invalid admin.bind_addr '{}': {}", self.bind_addr, e))?;
+
+        if proxy_sock == admin_sock {
+            Ok(AdminBindMode::Shared(admin_sock))
+        } else if proxy_sock.port() == admin_sock.port() {
+            anyhow::bail!(
+                "Conflicting bind addresses on port {}: proxy bind_addr is '{}' while admin.bind_addr is '{}'. \
+                 Use identical addresses for shared-port mode, or a distinct port for dedicated admin binding.",
+                proxy_sock.port(),
+                proxy_sock,
+                admin_sock
+            );
+        } else {
+            Ok(AdminBindMode::Dedicated(admin_sock))
+        }
+    }
+}
+
 impl Default for SpectraAdminConfig {
     fn default() -> Self {
         SpectraAdminConfig {

@@ -42,6 +42,12 @@ fn main() -> Result<()> {
     };
     log::info!("SPECTRAGQL CONFIGURATION: {spectra_configuration:?}");
 
+    // Validate proxy vs admin bind_addr deterministically at config time (fail fast on port conflict)
+    let admin_bind_mode = spectra_configuration
+        .admin
+        .resolve_bind_mode(&spectra_configuration.bind_addr)?;
+    log::info!("Admin bind mode: {:?}", admin_bind_mode);
+
     let composite_service = match build_composite_service(&spectra_configuration) {
         Ok(s) => s,
         Err(e) => {

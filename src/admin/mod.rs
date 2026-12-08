@@ -625,11 +625,24 @@ impl AdminEngine {
             return self.respond_json(session, 200, &coverage).await;
         }
 
+        // Read live routes & upstream from DynamicGatewayState when available
+        let (routes, upstream_addr) = if let Some(ds) = &self.dynamic_state {
+            let state = ds.load();
+            let addr = state
+                .named_upstreams
+                .get("default")
+                .map(|a| a.to_string())
+                .unwrap_or_else(|| self.default_upstream_addr.clone());
+            (state.routes.clone(), addr)
+        } else {
+            (self.routes.clone(), self.default_upstream_addr.clone())
+        };
+
         // Attempt on-demand refresh
-        let upstream_url = format!("http://{}/graphql", self.default_upstream_addr);
+        let upstream_url = format!("http://{}/graphql", upstream_addr);
         match self
             .schema_inspector
-            .refresh(&upstream_url, &self.routes)
+            .refresh(&upstream_url, &routes)
             .await
         {
             Ok(coverage) => self.respond_json(session, 200, &coverage).await,

@@ -69,6 +69,18 @@ pub enum JwksKey {
     Ed25519 { raw_bytes: Vec<u8> },
 }
 
+/// RAII guard that aborts the background JWKS refresher task when the last AuthProvider clone is dropped
+/// (e.g. on config hot-reload), preventing leaked background tasks.
+pub struct JwksRefreshGuard {
+    abort_handle: tokio::task::AbortHandle,
+}
+
+impl Drop for JwksRefreshGuard {
+    fn drop(&mut self) {
+        self.abort_handle.abort();
+    }
+}
+
 /// Universal token verification provider (HMAC secrets, static public keys, or remote JWKS).
 #[derive(Clone)]
 pub enum AuthProvider {
@@ -78,6 +90,8 @@ pub enum AuthProvider {
         keys: Arc<RwLock<HashMap<String, JwksKey>>>,
         last_refreshed: Arc<RwLock<Option<Instant>>>,
         refresh_interval: Duration,
+        #[allow(dead_code)]
+        refresh_guard: Option<Arc<JwksRefreshGuard>>,
     },
     StaticKey {
         kid: Option<String>,
@@ -113,11 +127,11 @@ impl AuthProvider {
         let keys = Arc::new(RwLock::new(HashMap::new()));
         let last_refreshed = Arc::new(RwLock::new(None));
 
-        if tokio::runtime::Handle::try_current().is_ok() {
+        let refresh_guard = if tokio::runtime::Handle::try_current().is_ok() {
             let url_clone = jwks_url.clone();
             let keys_clone = keys.clone();
             let last_clone = last_refreshed.clone();
-            tokio::spawn(async move {
+            let handle = tokio::spawn(async move {
                 loop {
                     match fetch_jwks(&url_clone).await {
                         Ok(fetched_keys) => {
@@ -132,13 +146,19 @@ impl AuthProvider {
                     tokio::time::sleep(refresh_interval).await;
                 }
             });
-        }
+            Some(Arc::new(JwksRefreshGuard {
+                abort_handle: handle.abort_handle(),
+            }))
+        } else {
+            None
+        };
 
         Self::Jwks {
             jwks_url,
             keys,
             last_refreshed,
             refresh_interval,
+            refresh_guard,
         }
     }
 
