@@ -1,13 +1,15 @@
 pub mod filters;
 pub mod upstream_pool;
 mod composite_service;
+mod dynamic_state;
 mod gql_service;
 mod http_service;
+mod interceptors_bridge;
 
 pub use composite_service::{
-    CompositeServiceProxy, CompositeServiceProxy as CompositeService, DynamicGatewayState,
-    ServiceConfig,
+    CompositeServiceProxy, CompositeServiceProxy as CompositeService, ServiceConfig,
 };
+pub use dynamic_state::DynamicGatewayState;
 pub use filters::generate_command_receipt;
 pub use gql_service::GraphQLServiceProxy as GraphQLService;
 pub use http_service::HttpServiceProxy as HttpService;
