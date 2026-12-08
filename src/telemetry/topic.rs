@@ -14,6 +14,11 @@ impl TopicResolver {
     /// For REST / HTTP:
     /// Format is `"{METHOD}.{normalized_uri}"` where dots in URI are replaced with underscores.
     pub fn resolve_dispatch_topic(request_info: &RequestInfo) -> String {
+        if let Some(ref topic) = request_info.topic_override {
+            if !topic.trim().is_empty() {
+                return topic.clone();
+            }
+        }
         match request_info.gql.as_ref() {
             Some(gql_op) => {
                 let op_type = gql_op.operation_type.to_string();
@@ -25,13 +30,14 @@ impl TopicResolver {
                 format!("{}.{}", op_type, op_name).to_lowercase()
             }
             None => {
+                // Use URI path only (never query string) to avoid leaking tokens/secrets into topic names
                 format!(
                     "{}.{}",
                     request_info.http.method.to_string().to_uppercase(),
                     request_info
                         .http
                         .uri
-                        .to_string()
+                        .path()
                         .replace('.', "_")
                         .to_lowercase()
                 )

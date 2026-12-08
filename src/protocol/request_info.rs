@@ -19,6 +19,9 @@ pub struct RequestInfo {
     #[serde(rename = "type")]
     payload_type: PayloadType,
     version: u8,
+    /// Optional resolved topic override (e.g. multi-app prefixed topic) honored by all sinks.
+    #[serde(skip)]
+    pub topic_override: Option<String>,
 }
 
 impl RequestInfo {
@@ -35,6 +38,7 @@ impl RequestInfo {
             raw_request_body: None,
             payload_type: PayloadType::Request,
             version: REQUEST_INFO_VERSION,
+            topic_override: None,
         }
     }
 

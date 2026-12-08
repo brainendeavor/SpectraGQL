@@ -72,11 +72,11 @@ impl StrategyRouter {
             Ok(_) => true,
             Err(e) => {
                 log::error!(
-                    "DISPATCH failed. {:?} context: {} request_topic: {}\n{:?}",
+                    "DISPATCH failed. {:?} context: {} request_topic: {} payload_bytes: {}",
                     e.etype(),
                     e.to_string(),
                     ctx.proxy_context.request_topic,
-                    ctx.proxy_context.buffer
+                    ctx.proxy_context.buffer.len()
                 );
                 false
             }

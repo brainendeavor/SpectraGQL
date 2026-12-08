@@ -1477,7 +1477,7 @@ impl ProxyHttp for CompositeServiceProxy {
                 None => return Ok(false),
             };
 
-            if let Ok(request_info) = request_protocol.decode_request(
+            if let Ok(mut request_info) = request_protocol.decode_request(
                 ctx.proxy_context.request_id,
                 ctx.proxy_context.hlc,
                 session.req_header().as_owned_parts(),
@@ -1509,6 +1509,7 @@ impl ProxyHttp for CompositeServiceProxy {
                 } else {
                     base_topic
                 };
+                request_info.topic_override = Some(ctx.proxy_context.request_topic.clone());
                 ctx.proxy_context.request_info = Some(request_info.clone());
 
                 let operation_name = request_info
@@ -1809,8 +1810,13 @@ impl ProxyHttp for CompositeServiceProxy {
         if ctx.proxy_context.request_info.is_some() {
             return Ok(());
         }
+        const MAX_NON_POST_BODY_BYTES: usize = 10 * 1024 * 1024; // 10MB cap to prevent OOM DoS
         if let Some(b) = body {
-            ctx.proxy_context.buffer.extend(&b[..]);
+            if ctx.proxy_context.buffer.len() < MAX_NON_POST_BODY_BYTES {
+                let remaining = MAX_NON_POST_BODY_BYTES - ctx.proxy_context.buffer.len();
+                let to_take = remaining.min(b.len());
+                ctx.proxy_context.buffer.extend_from_slice(&b[..to_take]);
+            }
         }
         Ok(())
     }
@@ -1903,9 +1909,19 @@ impl ProxyHttp for CompositeServiceProxy {
             return Ok(None);
         }
 
-        // 2. Intercepted path: Buffer chunks until end_of_stream to allow full-body inspection/transformation
+        // 2. Intercepted path: Buffer chunks until end_of_stream with hard 10MB ceiling to prevent OOM DoS
+        const MAX_INTERCEPTED_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
         if let Some(b) = body.take() {
-            ctx.proxy_context.buffer.extend(&b[..]);
+            if ctx.proxy_context.buffer.len() < MAX_INTERCEPTED_RESPONSE_BYTES {
+                let remaining = MAX_INTERCEPTED_RESPONSE_BYTES - ctx.proxy_context.buffer.len();
+                let to_take = remaining.min(b.len());
+                ctx.proxy_context.buffer.extend_from_slice(&b[..to_take]);
+            } else {
+                log::warn!(
+                    "Intercepted response body exceeded {} bytes cap; truncating buffer",
+                    MAX_INTERCEPTED_RESPONSE_BYTES
+                );
+            }
         }
 
         if end_of_stream {
