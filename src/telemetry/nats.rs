@@ -327,8 +327,10 @@ impl DispatchHandler for NatsDispatch {
         // Approach 2: unified terminal event on primary topic
         self.publish(dispatch_topic, &payload).await?;
 
-        // Approach 3: split topic notification if failed
-        if terminal_event.status == crate::telemetry::EventStatus::Failed {
+        // Approach 3: split topic notification if failed (avoid double-publishing to .failed.failed)
+        if terminal_event.status == crate::telemetry::EventStatus::Failed
+            && !dispatch_topic.ends_with(".failed")
+        {
             let failed_topic = crate::telemetry::topic::TopicResolver::failed_topic(dispatch_topic);
             let _ = self.publish(&failed_topic, &payload).await;
         }

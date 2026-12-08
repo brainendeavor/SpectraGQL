@@ -126,7 +126,8 @@ impl StrategyRouter {
             }
         }
 
-        let mut header = pingora::http::ResponseHeader::build(200, None)?;
+        let status_code = if dispatch_ok { 200 } else { 503 };
+        let mut header = pingora::http::ResponseHeader::build(status_code, None)?;
         let _ = header.insert_header("content-type", "application/json");
         let _ = header.insert_header("content-length", receipt_body.len().to_string());
         let _ = header.insert_header("access-control-allow-origin", "*");
