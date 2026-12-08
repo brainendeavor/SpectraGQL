@@ -58,17 +58,23 @@ impl WebSocketHandler {
         session.write_response_header(Box::new(resp), false).await?;
 
         let (ws_io, mut pingora_io) = tokio::io::duplex(64 * 1024);
+        let hub_cleanup = hub.clone();
         let actor = ConnectionActor::new(
             hub,
             config.topic_prefix.clone(),
             config.keepalive_secs,
             config.client_buffer_capacity,
         );
+        let conn_id = actor.conn_id();
+
+        let mut ws_cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
+        ws_cfg.max_message_size = Some(1024 * 1024); // 1 MB max message
+        ws_cfg.max_frame_size = Some(256 * 1024);    // 256 KB max frame
 
         let ws_stream = tokio_tungstenite::WebSocketStream::from_raw_socket(
             ws_io,
             tokio_tungstenite::tungstenite::protocol::Role::Server,
-            None,
+            Some(ws_cfg),
         )
         .await;
 
@@ -127,6 +133,8 @@ impl WebSocketHandler {
         }
 
         actor_handle.abort();
+        // Always deregister connection explicitly after abort so SubscriptionHub never leaks
+        hub_cleanup.deregister_connection(&conn_id).await;
         Ok(true)
     }
 }

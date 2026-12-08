@@ -97,6 +97,17 @@ pub fn derive_subscription_topic(
 
                         let root_field_lower = root_field.to_lowercase();
                         let topic = if let Some(arg) = primary_arg {
+                            // Security: reject NATS wildcard/subject-injection characters in client args
+                            if arg.contains('.')
+                                || arg.contains('*')
+                                || arg.contains('>')
+                                || arg.chars().any(|c| c.is_whitespace() || c.is_control())
+                            {
+                                return Err(anyhow!(
+                                    "Invalid subscription argument '{}': wildcard or whitespace characters are not permitted",
+                                    arg
+                                ));
+                            }
                             format!("{}.events.{}.{}", prefix, root_field_lower, arg)
                         } else {
                             format!("{}.events.{}", prefix, root_field_lower)
@@ -135,6 +146,10 @@ impl ConnectionActor {
             keepalive_duration: Duration::from_secs(keepalive_secs),
             buffer_capacity,
         }
+    }
+
+    pub fn conn_id(&self) -> ConnectionId {
+        self.conn_id
     }
 
     /// Run the connection actor loop on the given WebSocket stream.
@@ -250,6 +265,20 @@ impl ConnectionActor {
                                     };
                                     let _ = ws_sink.send(Message::Close(Some(close_frame))).await;
                                     break;
+                                }
+
+                                const MAX_SUBS_PER_CONNECTION: usize = 64;
+                                if self.hub.connection_subscription_count(&self.conn_id).await >= MAX_SUBS_PER_CONNECTION {
+                                    let error_msg = ServerMessage::Error {
+                                        id,
+                                        payload: vec![serde_json::json!({
+                                            "message": "Maximum concurrent subscriptions per connection (64) exceeded"
+                                        })],
+                                    };
+                                    if let Ok(json) = serde_json::to_string(&error_msg) {
+                                        let _ = ws_sink.send(Message::text(json)).await;
+                                    }
+                                    continue;
                                 }
 
                                 if self.hub.has_subscription(&self.conn_id, &id).await {

@@ -49,41 +49,43 @@ impl SubscriptionHub {
             tx,
         };
 
-        // Add to topic map
-        {
-            let mut topics_guard = self.topics.write().await;
-            topics_guard
-                .entry(topic.clone())
-                .or_default()
-                .retain(|sub| !(sub.conn_id == conn_id && sub.sub_id == sub_id));
-            topics_guard.entry(topic.clone()).or_default().push(registration);
-        }
-
-        // Add to connection tracking
+        // Acquire locks in canonical order (connections -> topics) in a single critical section
+        // to match deregister_connection and prevent orphaned entries under concurrent disconnect.
         {
             let mut conns_guard = self.connections.write().await;
+            let mut topics_guard = self.topics.write().await;
+
             let list = conns_guard.entry(conn_id).or_default();
             list.retain(|(s_id, _)| s_id != &sub_id);
-            list.push((sub_id, topic));
+            list.push((sub_id.clone(), topic.clone()));
+
+            let subs = topics_guard.entry(topic).or_default();
+            subs.retain(|sub| !(sub.conn_id == conn_id && sub.sub_id == sub_id));
+            subs.push(registration);
         }
+    }
+
+    /// Returns the number of active subscriptions for a given connection.
+    pub async fn connection_subscription_count(&self, conn_id: &ConnectionId) -> usize {
+        let conns_guard = self.connections.read().await;
+        conns_guard.get(conn_id).map(|v| v.len()).unwrap_or(0)
     }
 
     /// Deregister a single subscription by client ID and sub ID.
     pub async fn deregister(&self, conn_id: &ConnectionId, sub_id: &str) {
+        let mut conns_guard = self.connections.write().await;
         let mut target_topic = None;
 
-        // Remove from connection tracking
-        {
-            let mut conns_guard = self.connections.write().await;
-            if let Some(list) = conns_guard.get_mut(conn_id) {
-                if let Some(pos) = list.iter().position(|(s_id, _)| s_id == sub_id) {
-                    let (_, topic) = list.remove(pos);
-                    target_topic = Some(topic);
-                }
+        if let Some(list) = conns_guard.get_mut(conn_id) {
+            if let Some(pos) = list.iter().position(|(s_id, _)| s_id == sub_id) {
+                let (_, topic) = list.remove(pos);
+                target_topic = Some(topic);
+            }
+            if list.is_empty() {
+                conns_guard.remove(conn_id);
             }
         }
 
-        // Remove from topic map
         if let Some(topic) = target_topic {
             let mut topics_guard = self.topics.write().await;
             if let Some(subs) = topics_guard.get_mut(&topic) {
