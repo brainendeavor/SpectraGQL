@@ -116,7 +116,8 @@ impl Sanitizer {
 
     fn sanitize_value_depth(&self, value: &mut Value, depth: usize) {
         if depth > 64 {
-            // Guard against stack overflow recursion on adversarial deeply-nested JSON payloads
+            // Guard against stack overflow recursion AND prevent deeply-nested PII bypass
+            *value = Value::String(REDACTED_PLACEHOLDER.to_string());
             return;
         }
         match value {
@@ -153,28 +154,57 @@ impl Sanitizer {
         }
     }
 
-    /// Sanitizes inline literal arguments in a GraphQL query string (e.g. `password: "secret"`).
+    /// Sanitizes inline literal arguments in a GraphQL query string
+    /// (supports standard quoted strings with escapes, triple-quoted block strings, and unquoted numbers).
     pub fn sanitize_gql_query_str(&self, query: &str) -> String {
-        static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        let re = PATTERN.get_or_init(|| {
-            regex::Regex::new(
-                r#"(?i)(password|pass|token|secret|apikey|api_key|creditcard|credit_card|cvv|cvc|ssn|pin)\s*:\s*"[^"]*""#,
-            )
-            .unwrap()
+        static BLOCK_STR_PATTERN: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+        static QUOTED_PATTERN: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+        static NUM_PATTERN: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+        static BEARER_PATTERN: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+
+        let keys_group = r#"(?i)\b(password|pass|token|secret|apikey|api_key|creditcard|credit_card|cvv|cvc|ssn|pin|authorization)\b"#;
+
+        let block_re = BLOCK_STR_PATTERN.get_or_init(|| {
+            regex::Regex::new(&format!(r#"{}\s*:\s*"""[\s\S]*?""""#, keys_group)).ok()
         });
-        let res = re.replace_all(query, |caps: &regex::Captures| {
-            let key = &caps[1];
-            format!("{}: \"{}\"", key, REDACTED_PLACEHOLDER)
+        let quoted_re = QUOTED_PATTERN.get_or_init(|| {
+            regex::Regex::new(&format!(r#"{}\s*:\s*"(?:[^"\\]|\\.)*""#, keys_group)).ok()
+        });
+        let num_re = NUM_PATTERN.get_or_init(|| {
+            regex::Regex::new(&format!(r#"{}\s*:\s*-?\d+(?:\.\d+)?"#, keys_group)).ok()
+        });
+        let bearer_re = BEARER_PATTERN.get_or_init(|| {
+            regex::Regex::new(r#"(?i)Bearer\s+[A-Za-z0-9\-_.~+/=]+"#).ok()
         });
 
-        // Also sanitize bearer tokens within string literals if present
-        static BEARER_PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        let bearer_re = BEARER_PATTERN.get_or_init(|| {
-            regex::Regex::new(r#"(?i)Bearer\s+[A-Za-z0-9\-_.~+/=]+"#).unwrap()
-        });
-        bearer_re
-            .replace_all(&res, format!("Bearer {}", REDACTED_PLACEHOLDER))
-            .to_string()
+        let mut out = query.to_string();
+        if let Some(re) = block_re {
+            out = re
+                .replace_all(&out, |caps: &regex::Captures| {
+                    format!("{}: \"{}\"", &caps[1], REDACTED_PLACEHOLDER)
+                })
+                .into_owned();
+        }
+        if let Some(re) = quoted_re {
+            out = re
+                .replace_all(&out, |caps: &regex::Captures| {
+                    format!("{}: \"{}\"", &caps[1], REDACTED_PLACEHOLDER)
+                })
+                .into_owned();
+        }
+        if let Some(re) = num_re {
+            out = re
+                .replace_all(&out, |caps: &regex::Captures| {
+                    format!("{}: \"{}\"", &caps[1], REDACTED_PLACEHOLDER)
+                })
+                .into_owned();
+        }
+        if let Some(re) = bearer_re {
+            out = re
+                .replace_all(&out, format!("Bearer {}", REDACTED_PLACEHOLDER))
+                .into_owned();
+        }
+        out
     }
 
     /// Sanitizes a raw JSON string. If the string is valid JSON, sensitive fields are redacted.

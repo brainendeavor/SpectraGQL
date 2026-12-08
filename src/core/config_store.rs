@@ -110,8 +110,12 @@ impl ConfigStore for FileConfigStore {
             }
         }
 
-        // Atomic write via temporary file replace
-        let tmp_path = self.path.with_extension("tmp");
+        // Atomic write via unique temporary file replace (prevents concurrent save races)
+        let tmp_path = std::path::PathBuf::from(format!(
+            "{}.{}.tmp",
+            self.path.display(),
+            uuid::Uuid::new_v4()
+        ));
         tokio::fs::write(&tmp_path, content)
             .await
             .with_context(|| format!("Failed to write temporary config to '{}'", tmp_path.display()))?;
@@ -242,6 +246,24 @@ impl PostgresConfigStore {
                 .build()
                 .context("Failed to build PostgreSQL connection pool with NoTls")?
         };
+
+        // Validate SQL identifier strictly to prevent SQL injection via table_name
+        let valid_ident = !table_name.is_empty()
+            && table_name.len() <= 63
+            && table_name
+                .chars()
+                .next()
+                .map(|c| c.is_ascii_alphabetic() || c == '_')
+                .unwrap_or(false)
+            && table_name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid_ident {
+            anyhow::bail!(
+                "Invalid PostgreSQL config store table_name '{}': must match ^[a-zA-Z_][a-zA-Z0-9_]{{0,62}}$",
+                table_name
+            );
+        }
 
         Ok(Self {
             pool,

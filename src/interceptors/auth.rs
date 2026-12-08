@@ -312,14 +312,19 @@ pub fn parse_jwks_from_json(json: &serde_json::Value) -> Result<HashMap<String, 
     Ok(map)
 }
 
-/// Asynchronously fetches JWKS keys from a remote URL.
+/// Asynchronously fetches JWKS keys from a remote URL with strict scheme check and 2 MB body cap.
 pub async fn fetch_jwks(url: &str) -> Result<HashMap<String, JwksKey>, String> {
+    const MAX_JWKS_BODY_BYTES: usize = 2 * 1024 * 1024;
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(format!("Unsupported JWKS URL scheme: '{}'", url));
+    }
+
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
 
-    let response = client
+    let mut response = client
         .get(url)
         .header("accept", "application/json")
         .send()
@@ -334,10 +339,20 @@ pub async fn fetch_jwks(url: &str) -> Result<HashMap<String, JwksKey>, String> {
         ));
     }
 
-    let bytes = response
-        .bytes()
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|e| format!("Failed to read JWKS response bytes: {}", e))?;
+        .map_err(|e| format!("Failed to read JWKS response chunk: {}", e))?
+    {
+        if bytes.len().saturating_add(chunk.len()) > MAX_JWKS_BODY_BYTES {
+            return Err(format!(
+                "JWKS response from '{}' exceeded {} bytes limit",
+                url, MAX_JWKS_BODY_BYTES
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
 
     let json: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|e| format!("Failed to parse JWKS JSON from '{}': {}", url, e))?;

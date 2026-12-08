@@ -8,6 +8,27 @@ use crate::admin::api::{AdminScheduleCreateRequest, AdminScheduleRunResponse, Ad
 use crate::core::config::SpectraSchedulerConfig;
 
 /// Low-overhead HTTP client for Dkron and companion scheduler appliances.
+/// Validates Dkron job names (`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`) to prevent URL path injection.
+fn validate_scheduler_job_name(job_name: &str) -> Result<()> {
+    let valid = !job_name.is_empty()
+        && job_name.len() <= 128
+        && job_name
+            .chars()
+            .next()
+            .map(|c| c.is_ascii_alphanumeric())
+            .unwrap_or(false)
+        && job_name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if !valid {
+        return Err(anyhow!(
+            "Invalid scheduler job name '{}': must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{{0,127}}$",
+            job_name
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 pub struct SchedulerClient {
     pub config: SpectraSchedulerConfig,
@@ -168,6 +189,7 @@ impl SchedulerClient {
 
     /// Triggers an immediate ad-hoc execution of a registered job.
     pub async fn run_job(&self, job_name: &str) -> Result<AdminScheduleRunResponse> {
+        validate_scheduler_job_name(job_name)?;
         let url = format!("{}/v1/jobs/{}", self.base_url, job_name);
         let mut req = self.client.post(&url);
         if let Some(token) = &self.config.auth_token {
@@ -192,6 +214,7 @@ impl SchedulerClient {
 
     /// Deletes a registered job from the scheduler.
     pub async fn delete_job(&self, job_name: &str) -> Result<bool> {
+        validate_scheduler_job_name(job_name)?;
         let url = format!("{}/v1/jobs/{}", self.base_url, job_name);
         let mut req = self.client.delete(&url);
         if let Some(token) = &self.config.auth_token {
