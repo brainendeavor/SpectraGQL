@@ -598,11 +598,9 @@ impl CompositeServiceProxy {
         header_app: Option<&str>,
         path: &str,
     ) -> Option<&'a crate::core::SpectraAppConfig> {
-        if let Some(h_app) = header_app {
-            if let Some(app) = apps.iter().find(|a| a.id.eq_ignore_ascii_case(h_app)) {
-                return Some(app);
-            }
-        }
+        // Security: Host domain matching always takes precedence over client-supplied
+        // X-App-ID / X-Tenant-ID headers so unauthenticated callers cannot hijack another
+        // domain's upstream pool or broker prefix.
         if let Some(h) = host {
             let clean_host = h.split(':').next().unwrap_or(h).trim();
             if let Some(app) = apps.iter().find(|a| {
@@ -621,6 +619,11 @@ impl CompositeServiceProxy {
             })
         }) {
             return Some(app);
+        }
+        if let Some(h_app) = header_app {
+            if let Some(app) = apps.iter().find(|a| a.id.eq_ignore_ascii_case(h_app)) {
+                return Some(app);
+            }
         }
         if let Some(def_id) = default_app {
             if let Some(app) = apps.iter().find(|a| a.id.eq_ignore_ascii_case(def_id)) {
@@ -735,7 +738,9 @@ impl CompositeServiceProxy {
     ) {
         let latency_ms = ctx.proxy_context.start_time.elapsed().as_secs_f64() * 1000.0;
         let epoch_ms = crate::admin::now_epoch_ms();
-        let client_ip = crate::admin::extract_client_ip(session).to_string();
+        let client_ip = crate::admin::extract_client_ip(session)
+            .map(|ip| ip.to_string())
+            .unwrap_or_else(|| "unknown".to_string());
 
         self.traffic_recorder.record(crate::admin::TrafficRecord {
             id: ctx.proxy_context.request_id.to_string(),
@@ -776,10 +781,14 @@ impl CompositeServiceProxy {
         let operation_name = request_info
             .and_then(|r| r.gql.as_ref())
             .and_then(|g| g.operation_name.as_deref());
+        let root_fields: &[String] = request_info
+            .and_then(|r| r.gql.as_ref())
+            .map(|g| g.root_fields.as_slice())
+            .unwrap_or(&[]);
 
         let req_pipeline = dynamic
             .interceptor_manager
-            .get_request_pipeline(operation_name);
+            .get_request_pipeline_for_operation(operation_name, root_fields);
         if req_pipeline.is_empty() {
             return Ok(false);
         }
@@ -806,6 +815,7 @@ impl CompositeServiceProxy {
         if let Some(g) = request_info.and_then(|r| r.gql.as_ref()) {
             interceptor_ctx.operation_name = g.operation_name.clone();
             interceptor_ctx.operation_type = Some(g.operation_type.clone());
+            interceptor_ctx.root_fields = g.root_fields.clone();
             interceptor_ctx.json_body = Some(g.json_body().clone());
         }
 
@@ -894,7 +904,9 @@ impl CompositeServiceProxy {
                     return Ok(true);
                 }
 
-                let client_ip = crate::admin::extract_client_ip(session).to_string();
+                let client_ip = crate::admin::extract_client_ip(session)
+            .map(|ip| ip.to_string())
+            .unwrap_or_else(|| "unknown".to_string());
                 let op_clean = operation_name
                     .unwrap_or("anonymous")
                     .to_ascii_lowercase();
@@ -1002,7 +1014,8 @@ impl CompositeServiceProxy {
             return Ok(false);
         }
 
-        let client_ip = crate::admin::extract_client_ip(session);
+        let client_ip = crate::admin::extract_client_ip(session)
+            .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
         let hash_key = pool.hash_key_source.as_ref().and_then(|source| {
             let inet = session.client_addr().and_then(|a| a.as_inet());
             let op_name = ctx.proxy_context.active_operation.as_deref().or_else(|| {
@@ -1293,7 +1306,8 @@ impl ProxyHttp for CompositeServiceProxy {
 
             // Fail-safe Zero-Trust peer barrier before opening any backend socket
             if pool.access.is_some() || !pool.shards.is_empty() {
-                let client_ip = crate::admin::extract_client_ip(session);
+                let client_ip = crate::admin::extract_client_ip(session)
+            .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
                 if let crate::gateway::UpstreamAccessDecision::Deny { reason, .. } = pool.evaluate_access(
                     &client_ip,
                     ctx.proxy_context.claims.as_ref(),
@@ -1400,39 +1414,6 @@ impl ProxyHttp for CompositeServiceProxy {
             log::warn!("Failed to set x-spectra-app: {}", e);
         }
 
-        // 4. Check for explicit Idempotency-Key in request headers
-        match IdempotencyFilter::handle_explicit_key(
-            session,
-            &self.idempotency_engine,
-            &ctx.proxy_context.request_id,
-            ctx.proxy_context.hlc,
-        )
-        .await?
-        {
-            IdempotencyInterceptResult::Conflict => return Ok(true),
-            IdempotencyInterceptResult::Replay => {
-                ctx.proxy_context.is_replay = true;
-                self.record_traffic_event(
-                    session,
-                    ctx,
-                    TrafficEventDetails {
-                        operation_name: None,
-                        operation_type: "Mutation".to_string(),
-                        mode: "Replay (Idempotency)".to_string(),
-                        status_code: 200,
-                        receipt_status: Some("REPLAY".to_string()),
-                        target: "Idempotency Cache".to_string(),
-                        ..Default::default()
-                    },
-                );
-                return Ok(true);
-            }
-            IdempotencyInterceptResult::NewKey(k) => {
-                ctx.proxy_context.idempotency_key = Some(k);
-            }
-            IdempotencyInterceptResult::None => {}
-        }
-
         // Enable retry buffering and read request body if POST (capped at 10MB to prevent OOM denial of service)
         const MAX_GATEWAY_BODY_BYTES: usize = 10 * 1024 * 1024; // 10MB
 
@@ -1476,7 +1457,19 @@ impl ProxyHttp for CompositeServiceProxy {
         if !ctx.proxy_context.buffer.is_empty() {
             let mut body_str = match std::str::from_utf8(&ctx.proxy_context.buffer) {
                 Ok(s) => s.to_string(),
-                Err(_) => return Ok(false),
+                Err(_) => {
+                    log::warn!("Rejected POST request with invalid UTF-8 body");
+                    let err_body = r#"{"errors":[{"message":"Bad Request: request body must be valid UTF-8"}]}"#;
+                    let mut header = pingora::http::ResponseHeader::build(400, None)?;
+                    let _ = header.insert_header("content-type", "application/json");
+                    let _ = header.insert_header("content-length", err_body.len().to_string());
+                    let _ = header.insert_header(REQUEST_ID_HEADER, ctx.proxy_context.request_id.to_string());
+                    let _ = header.insert_header("x-spectra-hlc", ctx.proxy_context.hlc.to_compact_string());
+                    if session.write_response_header(Box::new(header), false).await.is_ok() {
+                        let _ = session.write_response_body(Some(bytes::Bytes::from(err_body)), true).await;
+                    }
+                    return Ok(true);
+                }
             };
 
             let (request_protocol, dispatch_method) = match ctx.service.as_ref() {
@@ -1560,6 +1553,54 @@ impl ProxyHttp for CompositeServiceProxy {
                     .await?
                 {
                     return Ok(true);
+                }
+
+                // 4. Check explicit Idempotency-Key AFTER authentication/interceptors,
+                // scoped by (app_id, authenticated subject, operation) to prevent cross-tenant replay/poisoning.
+                let idemp_user = ctx
+                    .proxy_context
+                    .claims
+                    .as_ref()
+                    .and_then(|c| c.subject.as_deref())
+                    .unwrap_or("anon");
+                let idemp_op = request_info
+                    .gql
+                    .as_ref()
+                    .and_then(|g| g.root_fields.first().map(|s| s.as_str()).or(g.operation_name.as_deref()))
+                    .unwrap_or("http");
+                let idemp_scope = format!("{}:{}:{}", ctx.proxy_context.app_id, idemp_user, idemp_op);
+
+                match IdempotencyFilter::handle_explicit_key(
+                    session,
+                    &self.idempotency_engine,
+                    &ctx.proxy_context.request_id,
+                    ctx.proxy_context.hlc,
+                    &idemp_scope,
+                )
+                .await?
+                {
+                    IdempotencyInterceptResult::Conflict => return Ok(true),
+                    IdempotencyInterceptResult::Replay => {
+                        ctx.proxy_context.is_replay = true;
+                        self.record_traffic_event(
+                            session,
+                            ctx,
+                            TrafficEventDetails {
+                                operation_name: operation_name.clone(),
+                                operation_type: "Mutation".to_string(),
+                                mode: "Replay (Idempotency)".to_string(),
+                                status_code: 200,
+                                receipt_status: Some("REPLAY".to_string()),
+                                target: "Idempotency Cache".to_string(),
+                                ..Default::default()
+                            },
+                        );
+                        return Ok(true);
+                    }
+                    IdempotencyInterceptResult::NewKey(k) => {
+                        ctx.proxy_context.idempotency_key = Some(k);
+                    }
+                    IdempotencyInterceptResult::None => {}
                 }
 
                     // If no explicit idempotency key, register fingerprint for mutations
@@ -2188,8 +2229,12 @@ mod tests {
         let resolved_domain = proxy.resolve_app(Some("coeval.bio"), None, "/graphql").unwrap();
         assert_eq!(resolved_domain.id, "coeval");
 
-        // Resolve by header override
-        let resolved_header = proxy.resolve_app(Some("coeval.bio"), Some("humanbase"), "/graphql").unwrap();
+        // Host takes precedence over spoofed X-App-ID header
+        let resolved_host_wins = proxy.resolve_app(Some("coeval.bio"), Some("humanbase"), "/graphql").unwrap();
+        assert_eq!(resolved_host_wins.id, "coeval");
+
+        // Header fallback works when Host does not match a configured domain
+        let resolved_header = proxy.resolve_app(Some("unmapped.internal"), Some("humanbase"), "/graphql").unwrap();
         assert_eq!(resolved_header.id, "humanbase");
         assert_eq!(resolved_header.effective_subject_prefix(), "mutation.humanbase");
 

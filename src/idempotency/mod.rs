@@ -102,7 +102,8 @@ pub struct IdempotencyEngine {
 impl IdempotencyEngine {
     /// Creates an in-memory IdempotencyEngine.
     pub fn new(ttl: Duration, max_capacity: usize) -> Self {
-        let shards = Box::new(std::array::from_fn(|_| MemoryShard::new(max_capacity)));
+        let per_shard_capacity = (max_capacity / NUM_MEMORY_SHARDS).max(1);
+        let shards = Box::new(std::array::from_fn(|_| MemoryShard::new(per_shard_capacity)));
         IdempotencyEngine {
             backend: IdempotencyBackend::Memory {
                 shards,
@@ -286,8 +287,17 @@ impl IdempotencyEngine {
             .iter()
             .filter_map(|(k, v)| {
                 let name = k.as_str().to_lowercase();
-                // Strip hop-by-hop headers
-                if name == "connection" || name == "keep-alive" || name == "transfer-encoding" {
+                // Strip hop-by-hop and sensitive auth/cookie headers to prevent cross-replay leakage
+                if matches!(
+                    name.as_str(),
+                    "connection"
+                        | "keep-alive"
+                        | "transfer-encoding"
+                        | "set-cookie"
+                        | "authorization"
+                        | "proxy-authorization"
+                        | "www-authenticate"
+                ) {
                     None
                 } else {
                     v.to_str().ok().map(|val| (name, val.to_string()))
@@ -385,22 +395,24 @@ impl IdempotencyEngine {
         }
     }
 
-    /// Helper to extract idempotency key from incoming HTTP headers.
+    /// Helper to extract idempotency key from incoming HTTP headers (capped at 256 bytes, no control chars).
     pub fn extract_idempotency_key(headers: &HeaderMap) -> Option<String> {
+        const MAX_IDEMPOTENCY_KEY_LEN: usize = 256;
+        let sanitize = |val: &http::HeaderValue| -> Option<String> {
+            let s = val.to_str().ok()?.trim();
+            if s.is_empty() || s.len() > MAX_IDEMPOTENCY_KEY_LEN || s.bytes().any(|b| b.is_ascii_control()) {
+                return None;
+            }
+            Some(s.to_string())
+        };
         if let Some(val) = headers.get(IDEMPOTENCY_KEY_HEADER) {
-            if let Ok(s) = val.to_str() {
-                let trimmed = s.trim();
-                if !trimmed.is_empty() {
-                    return Some(trimmed.to_string());
-                }
+            if let Some(k) = sanitize(val) {
+                return Some(k);
             }
         }
         if let Some(val) = headers.get(ALT_IDEMPOTENCY_KEY_HEADER) {
-            if let Ok(s) = val.to_str() {
-                let trimmed = s.trim();
-                if !trimmed.is_empty() {
-                    return Some(trimmed.to_string());
-                }
+            if let Some(k) = sanitize(val) {
+                return Some(k);
             }
         }
         None

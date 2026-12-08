@@ -18,23 +18,25 @@ pub enum IdempotencyInterceptResult {
 pub struct IdempotencyFilter;
 
 impl IdempotencyFilter {
-    /// Checks for an explicit Idempotency-Key in request headers.
+    /// Checks for an explicit Idempotency-Key in request headers, scoped by tenant/user/operation.
     /// If in-flight conflict or cached replay, renders HTTP response directly.
     pub async fn handle_explicit_key(
         session: &mut Session,
         engine: &Arc<IdempotencyEngine>,
         request_id: &Uuid,
         hlc: HlcTimestamp,
+        scope_prefix: &str,
     ) -> pingora::Result<IdempotencyInterceptResult> {
-        if let Some(key) = IdempotencyEngine::extract_idempotency_key(&session.req_header().headers) {
-            match engine.check_or_insert(&key, hlc).await {
+        if let Some(raw_key) = IdempotencyEngine::extract_idempotency_key(&session.req_header().headers) {
+            let scoped_key = format!("{}:{}", scope_prefix, raw_key);
+            match engine.check_or_insert(&scoped_key, hlc).await {
                 IdempotencyOutcome::Conflict { hlc: conflict_hlc } => {
                     log::warn!(
                         "Idempotency conflict for key: {}, in-flight hlc: {}",
-                        key,
+                        raw_key,
                         conflict_hlc
                     );
-                    Self::write_conflict_response(session, request_id, hlc, &key, conflict_hlc).await?;
+                    Self::write_conflict_response(session, request_id, hlc, &raw_key, conflict_hlc).await?;
                     return Ok(IdempotencyInterceptResult::Conflict);
                 }
                 IdempotencyOutcome::Replay {
@@ -43,12 +45,12 @@ impl IdempotencyFilter {
                     body,
                     ..
                 } => {
-                    log::info!("Idempotency replay for key: {}", key);
+                    log::info!("Idempotency replay for key: {}", raw_key);
                     Self::write_replay_response(session, request_id, hlc, status_code, headers, body).await?;
                     return Ok(IdempotencyInterceptResult::Replay);
                 }
                 IdempotencyOutcome::New => {
-                    return Ok(IdempotencyInterceptResult::NewKey(key));
+                    return Ok(IdempotencyInterceptResult::NewKey(scoped_key));
                 }
             }
         }
