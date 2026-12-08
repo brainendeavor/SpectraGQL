@@ -95,9 +95,14 @@ impl WasmCircuitBreaker {
     }
 
     pub fn record_success(&self) {
-        self.failures.store(0, Ordering::Relaxed);
-        let mut state_lock = self.state.write();
-        *state_lock = CircuitState::Closed;
+        if self.failures.load(Ordering::Relaxed) != 0 {
+            self.failures.store(0, Ordering::Relaxed);
+        }
+        // Avoid exclusive write-lock contention on the hot path when circuit is already Closed
+        if *self.state.read() != CircuitState::Closed {
+            let mut state_lock = self.state.write();
+            *state_lock = CircuitState::Closed;
+        }
     }
 
     pub fn record_failure(&self) {

@@ -9,11 +9,17 @@ use std::sync::Arc;
 pub struct AdminFilter;
 
 impl AdminFilter {
+    /// Zero-allocation prefix match against the configured admin path prefix (AGENTS.md Invariant 4).
+    #[inline]
+    fn matches_prefix(path: &str, prefix: &str) -> bool {
+        path == prefix
+            || (path.starts_with(prefix) && path.as_bytes().get(prefix.len()) == Some(&b'/'))
+    }
+
     pub fn is_admin_request(admin: Option<&AdminEngine>, path: &str) -> bool {
         if let Some(admin) = admin {
             if admin.config.enabled {
-                return path == admin.config.path_prefix
-                    || path.starts_with(&format!("{}/", admin.config.path_prefix));
+                return Self::matches_prefix(path, &admin.config.path_prefix);
             }
         }
         false
@@ -28,9 +34,7 @@ impl AdminFilter {
         if let Some(admin) = admin {
             if admin.config.enabled {
                 let path = session.req_header().uri.path();
-                if path == admin.config.path_prefix
-                    || path.starts_with(&format!("{}/", admin.config.path_prefix))
-                {
+                if Self::matches_prefix(path, &admin.config.path_prefix) {
                     return admin.handle_request(session, idempotency, subscriptions).await;
                 }
             }

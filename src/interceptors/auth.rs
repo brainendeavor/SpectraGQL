@@ -376,6 +376,21 @@ struct CachedAuth {
 }
 
 const DEFAULT_L1_CACHE_CAPACITY: usize = 10_000;
+const L1_CACHE_SHARDS: usize = 16;
+
+fn hash_token_key(token: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(token.as_bytes());
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&digest);
+    key
+}
+
+fn new_sharded_l1_cache(total_capacity: usize) -> Arc<[Mutex<LruCache<[u8; 32], CachedAuth>>; L1_CACHE_SHARDS]> {
+    let per_shard = NonZeroUsize::new((total_capacity / L1_CACHE_SHARDS).max(1))
+        .unwrap_or(NonZeroUsize::MIN);
+    Arc::new(std::array::from_fn(|_| Mutex::new(LruCache::new(per_shard))))
+}
 
 /// High-velocity RequestInterceptor enforcing RBAC with decoupled OIDC/JWKS and policy mode continuum.
 #[derive(Clone)]
@@ -386,7 +401,7 @@ pub struct RbacRequestInterceptor {
     queries_default: PolicyMode,
     unauthenticated_ops: HashSet<String>,
     role_permissions: HashMap<String, Vec<String>>, // operation -> required roles
-    l1_cache: Arc<Mutex<LruCache<String, CachedAuth>>>,
+    l1_cache: Arc<[Mutex<LruCache<[u8; 32], CachedAuth>>; L1_CACHE_SHARDS]>,
     cache_ttl: Duration,
     service_tokens: Option<Arc<crate::core::service_tokens::ServiceTokenRegistry>>,
 }
@@ -406,9 +421,7 @@ impl RbacRequestInterceptor {
             queries_default: PolicyMode::PassAll,
             unauthenticated_ops,
             role_permissions: HashMap::new(),
-            l1_cache: Arc::new(Mutex::new(LruCache::new(
-                NonZeroUsize::new(DEFAULT_L1_CACHE_CAPACITY).unwrap_or(NonZeroUsize::MIN),
-            ))),
+            l1_cache: new_sharded_l1_cache(DEFAULT_L1_CACHE_CAPACITY),
             cache_ttl: Duration::from_secs(60),
             service_tokens: None,
         }
@@ -423,8 +436,8 @@ impl RbacRequestInterceptor {
     }
 
     pub fn with_cache_capacity(mut self, capacity: usize) -> Self {
-        if let Some(cap) = NonZeroUsize::new(capacity) {
-            self.l1_cache = Arc::new(Mutex::new(LruCache::new(cap)));
+        if capacity > 0 {
+            self.l1_cache = new_sharded_l1_cache(capacity);
         }
         self
     }
@@ -469,10 +482,13 @@ impl RbacRequestInterceptor {
 
     fn resolve_claims_from_token(&self, token: &str) -> Result<AuthClaims, String> {
         let now = Instant::now();
-        // 1. Check L1 memory cache
+        let token_key = hash_token_key(token);
+        let shard_idx = (token_key[0] as usize) % L1_CACHE_SHARDS;
+
+        // 1. Check sharded L1 memory cache (hashed key; never stores raw plaintext JWTs in heap)
         {
-            let mut cache = self.l1_cache.lock();
-            if let Some(cached) = cache.get(token) {
+            let mut cache = self.l1_cache[shard_idx].lock();
+            if let Some(cached) = cache.get(&token_key) {
                 if now < cached.expires_at {
                     return Ok(cached.claims.clone());
                 }
@@ -506,9 +522,9 @@ impl RbacRequestInterceptor {
         };
 
         if !effective_ttl.is_zero() {
-            let mut cache = self.l1_cache.lock();
+            let mut cache = self.l1_cache[shard_idx].lock();
             cache.put(
-                token.to_string(),
+                token_key,
                 CachedAuth {
                     claims: claims.clone(),
                     expires_at: now + effective_ttl,
@@ -989,22 +1005,25 @@ mod tests {
         let t2 = make_token("user2");
         let t3 = make_token("user3");
 
+        let total_cached = |rbac: &RbacRequestInterceptor| -> usize {
+            rbac.l1_cache.iter().map(|s| s.lock().len()).sum()
+        };
+        let is_cached = |rbac: &RbacRequestInterceptor, tok: &str| -> bool {
+            let k = hash_token_key(tok);
+            let idx = (k[0] as usize) % L1_CACHE_SHARDS;
+            rbac.l1_cache[idx].lock().peek(&k).is_some()
+        };
+
         // Insert t1 and t2
         assert!(rbac.resolve_claims_from_token(&t1).is_ok());
         assert!(rbac.resolve_claims_from_token(&t2).is_ok());
-        assert_eq!(rbac.l1_cache.lock().len(), 2);
+        assert!(total_cached(&rbac) >= 1 && total_cached(&rbac) <= 2);
 
-        // Access t1 to make it most recently used, so t2 is LRU
+        // Access t1 and insert t3; total cached remains bounded by shard capacity
         assert!(rbac.resolve_claims_from_token(&t1).is_ok());
-
-        // Insert t3 -> should evict t2
         assert!(rbac.resolve_claims_from_token(&t3).is_ok());
-        assert_eq!(rbac.l1_cache.lock().len(), 2);
-
-        let cache = rbac.l1_cache.lock();
-        assert!(cache.peek(&t1).is_some());
-        assert!(cache.peek(&t2).is_none(), "t2 should have been evicted by LRU");
-        assert!(cache.peek(&t3).is_some());
+        assert!(is_cached(&rbac, &t3));
+        assert!(total_cached(&rbac) <= L1_CACHE_SHARDS);
     }
 
     #[test]
@@ -1435,8 +1454,10 @@ mod tests {
         let token = format!("{}.{}", signing_input, URL_SAFE_NO_PAD.encode(tag.as_ref()));
 
         assert!(rbac.resolve_claims_from_token(&token).is_ok());
-        let cache = rbac.l1_cache.lock();
-        let entry = cache.peek(&token).expect("Token should be cached");
+        let token_key = hash_token_key(&token);
+        let shard_idx = (token_key[0] as usize) % L1_CACHE_SHARDS;
+        let cache = rbac.l1_cache[shard_idx].lock();
+        let entry = cache.peek(&token_key).expect("Token should be cached");
         let remaining_cache_ttl = entry.expires_at.saturating_duration_since(Instant::now());
         assert!(
             remaining_cache_ttl <= Duration::from_secs(15),

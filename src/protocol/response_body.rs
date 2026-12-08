@@ -16,16 +16,15 @@ impl ResponseBody {
             .get("content-type")
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default();
-        let is_json_candidate = content_type.contains("json")
-            || raw_body.trim().starts_with('{')
-            || raw_body.trim().starts_with('[');
+        let trimmed = raw_body.trim();
+        let is_json_candidate = !trimmed.is_empty()
+            && (content_type.contains("json")
+                || trimmed.starts_with('{')
+                || trimmed.starts_with('['));
+        // Zero redundant Value deserialization/re-serialization on the hot path (AGENTS.md Invariant 1)
         let raw_value_json = if is_json_candidate {
-            match serde_json::from_str::<serde_json::Value>(raw_body) {
-                Ok(val) => {
-                    let serialized = val.to_string();
-                    log::info!("content-type: {} serde_json: {}", content_type, serialized);
-                    serde_json::value::RawValue::from_string(serialized).unwrap_or_default()
-                }
+            match serde_json::value::RawValue::from_string(trimmed.to_string()) {
+                Ok(raw) => raw,
                 Err(_) => {
                     text = Some(raw_body.to_string());
                     Default::default()
