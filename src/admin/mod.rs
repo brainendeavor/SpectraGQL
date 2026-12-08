@@ -130,37 +130,53 @@ pub fn is_ip_allowed(client_ip: &IpAddr, allowlist: &[String]) -> bool {
     false
 }
 
-/// Extracts the client IP from standard proxy headers or session socket.
-pub fn extract_client_ip(session: &Session) -> IpAddr {
-    // 1. Check X-Forwarded-For header
-    if let Some(xff) = session.req_header().headers.get("x-forwarded-for") {
-        if let Ok(xff_str) = xff.to_str() {
-            if let Some(first) = xff_str.split(',').next() {
-                if let Ok(ip) = first.trim().parse::<IpAddr>() {
-                    return ip;
+/// Extracts the client IP directly from the TCP session socket (never trusting spoofable proxy headers).
+/// Returns `None` if no peer socket address is available (callers must fail closed).
+pub fn extract_client_ip(session: &Session) -> Option<IpAddr> {
+    if let Some(addr) = session.client_addr() {
+        if let Some(sock_addr) = addr.as_inet() {
+            return Some(sock_addr.ip());
+        }
+    }
+    None
+}
+
+/// Redacts sensitive credential/secret values from raw TOML config before returning over the Admin API.
+fn redact_toml_secrets(raw: &str) -> String {
+    const SENSITIVE_KEYS: &[&str] = &[
+        "secret",
+        "deploy_token",
+        "database_url",
+        "redis_url",
+        "auth_token",
+        "password",
+        "api_key",
+        "token",
+    ];
+    let mut out = String::with_capacity(raw.len());
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        let mut redacted = false;
+        if !trimmed.starts_with('#') {
+            if let Some((lhs, rhs)) = line.split_once('=') {
+                let key = lhs.trim().trim_matches('"').to_ascii_lowercase();
+                if SENSITIVE_KEYS.iter().any(|sk| key == *sk || key.ends_with(&format!("_{}", sk))) {
+                    let rhs_trimmed = rhs.trim();
+                    // Preserve env: references (they are not raw secrets), mask literal values
+                    if !rhs_trimmed.starts_with("\"env:") && !rhs_trimmed.starts_with("'env:") {
+                        out.push_str(lhs);
+                        out.push_str("= \"[REDACTED]\"\n");
+                        redacted = true;
+                    }
                 }
             }
         }
-    }
-
-    // 2. Check X-Real-IP header
-    if let Some(xri) = session.req_header().headers.get("x-real-ip") {
-        if let Ok(xri_str) = xri.to_str() {
-            if let Ok(ip) = xri_str.trim().parse::<IpAddr>() {
-                return ip;
-            }
+        if !redacted {
+            out.push_str(line);
+            out.push('\n');
         }
     }
-
-    // 3. Check session socket if available
-    if let Some(addr) = session.client_addr() {
-        if let Some(sock_addr) = addr.as_inet() {
-            return sock_addr.ip();
-        }
-    }
-
-    // Default fallback to 127.0.0.1
-    IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 1))
+    out
 }
 
 #[derive(Clone)]
@@ -283,7 +299,16 @@ impl AdminEngine {
         idempotency_engine: &IdempotencyEngine,
         subscription_hub: &SubscriptionHub,
     ) -> pingora::Result<bool> {
-        let client_ip = extract_client_ip(session);
+        let client_ip = match extract_client_ip(session) {
+            Some(ip) => ip,
+            None => {
+                let err = serde_json::json!({
+                    "error": "Forbidden",
+                    "message": "Unable to determine peer IP address"
+                });
+                return self.respond_json(session, 403, &err).await;
+            }
+        };
         if !is_ip_allowed(&client_ip, &self.config.allowed_ips) {
             return self.handle_forbidden(session, &client_ip).await;
         }
@@ -292,6 +317,25 @@ impl AdminEngine {
         let method = session.req_header().method.clone();
 
         if let Some((route, params)) = self.router.match_route(&method, &path) {
+            // Central fail-closed auth gate for all Admin API endpoints (reads and writes).
+            // Static UI shells and Status (which reports `auth_required` to the UI) remain reachable.
+            let is_public_ui_or_status = matches!(
+                route,
+                AdminRoute::Dashboard
+                    | AdminRoute::Favicon
+                    | AdminRoute::AsyncApiUi
+                    | AdminRoute::SecurityUi
+                    | AdminRoute::Status
+                    | AdminRoute::AuthVerify
+            );
+            if !is_public_ui_or_status && !self.is_authorized_for_client(session, &client_ip) {
+                let err = serde_json::json!({
+                    "error": "Unauthorized",
+                    "message": "Admin API requires a valid SPECTRA_ADMIN_TOKEN or SPECTRA_DEPLOY_TOKEN"
+                });
+                return self.respond_json(session, 401, &err).await;
+            }
+
             match route {
                 AdminRoute::Dashboard => self.handle_dashboard(session).await,
                 AdminRoute::Favicon => self.handle_favicon(session).await,
@@ -810,7 +854,23 @@ impl AdminEngine {
         self.handle_not_found(session, &format!("/admin/api/v1/workers/{}/logs", worker_id)).await
     }
 
+    fn is_admin_bind_loopback(&self) -> bool {
+        self.config
+            .bind_addr
+            .parse::<std::net::SocketAddr>()
+            .map(|a| a.ip().is_loopback())
+            .unwrap_or(false)
+    }
+
     fn is_write_authorized(&self, session: &Session) -> bool {
+        let client_ip = match extract_client_ip(session) {
+            Some(ip) => ip,
+            None => return false,
+        };
+        self.is_authorized_for_client(session, &client_ip)
+    }
+
+    fn is_authorized_for_client(&self, session: &Session, client_ip: &IpAddr) -> bool {
         let expected_token = std::env::var("SPECTRA_ADMIN_TOKEN")
             .ok()
             .or_else(|| std::env::var("SPECTRA_DEPLOY_TOKEN").ok())
@@ -820,8 +880,18 @@ impl AdminEngine {
         let expected = match expected_token {
             Some(t) if !t.trim().is_empty() => t,
             _ => {
-                log::warn!("Admin write operation authorized without configured token (set SPECTRA_ADMIN_TOKEN for authenticated control plane)");
-                return true;
+                // Bind-aware fail-closed policy:
+                // Only allow unauthenticated admin access when bound exclusively to loopback
+                // AND the request originates from loopback. Non-loopback binds (e.g. 0.0.0.0)
+                // fail closed until SPECTRA_ADMIN_TOKEN or SPECTRA_DEPLOY_TOKEN is configured.
+                if self.is_admin_bind_loopback() && client_ip.is_loopback() {
+                    return true;
+                }
+                log::warn!(
+                    "Rejected unauthenticated admin request on non-loopback bind '{}' (set SPECTRA_ADMIN_TOKEN)",
+                    self.config.bind_addr
+                );
+                return false;
             }
         };
 
@@ -891,7 +961,7 @@ impl AdminEngine {
             version,
             updated_at_epoch_ms,
             hash,
-            content,
+            content: redact_toml_secrets(&content),
         };
         self.respond_json(session, 200, &resp).await
     }

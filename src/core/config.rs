@@ -104,8 +104,8 @@ pub struct InterceptorConfig {
     pub fail_mode: Option<crate::interceptors::FailMode>,
     #[serde(alias = "circuit_breaker_failures")]
     pub failure_threshold: Option<u32>,
-    #[serde(alias = "circuit_breaker_reset_ms")]
     pub cooloff_duration_secs: Option<u64>,
+    pub circuit_breaker_reset_ms: Option<u64>,
     // Native configuration
     pub kind: Option<String>,
     pub token: Option<String>,

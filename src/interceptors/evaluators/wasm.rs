@@ -424,6 +424,9 @@ impl WasmInterceptorEvaluator {
     ) -> Result<serde_json::Value> {
         let limits = StoreLimitsBuilder::new()
             .memory_size(plugin.config.max_memory_bytes)
+            .table_elements(10_000)
+            .tables(16)
+            .memories(4)
             .build();
 
         let host_state = HostState { limits };
@@ -474,6 +477,22 @@ impl WasmInterceptorEvaluator {
 
         let res_ptr = (packed_res >> 32) as u32;
         let res_len = (packed_res & 0xFFFF_FFFF) as u32;
+
+        // Defense against guest-controlled OOM: validate res_len against a hard cap and linear memory bounds
+        const MAX_WASM_RESULT_BYTES: usize = 4 * 1024 * 1024; // 4 MB
+        let mem_size = memory.data_size(&store);
+        let end_offset = (res_ptr as usize)
+            .checked_add(res_len as usize)
+            .ok_or_else(|| anyhow!("WASM guest returned overflowing result pointer/length"))?;
+        if (res_len as usize) > MAX_WASM_RESULT_BYTES || end_offset > mem_size {
+            return Err(anyhow!(
+                "WASM guest returned out-of-bounds result (ptr={}, len={}, mem_size={}, max={})",
+                res_ptr,
+                res_len,
+                mem_size,
+                MAX_WASM_RESULT_BYTES
+            ));
+        }
 
         let mut res_bytes = vec![0u8; res_len as usize];
         memory.read(&store, res_ptr as usize, &mut res_bytes)
