@@ -178,16 +178,23 @@ impl AdminEngine {
                 if let Some(ref registry) = self.service_tokens {
                     registry.replace_from_config(&parsed_cfg.service_tokens);
                 }
-                let state_res = if let Some(ref registry) = self.service_tokens {
-                    DynamicGatewayState::new_from_config_with_tokens(
-                        &parsed_cfg,
-                        content,
-                        new_version,
-                        registry.clone(),
-                    )
-                } else {
-                    DynamicGatewayState::new_from_config(&parsed_cfg, content, new_version)
-                };
+                let cfg_clone = parsed_cfg.clone();
+                let tokens_clone = self.service_tokens.clone();
+                let state_res = tokio::task::spawn_blocking(move || {
+                    if let Some(registry) = tokens_clone {
+                        DynamicGatewayState::new_from_config_with_tokens(
+                            &cfg_clone,
+                            content,
+                            new_version,
+                            registry,
+                        )
+                    } else {
+                        DynamicGatewayState::new_from_config(&cfg_clone, content, new_version)
+                    }
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!("Config reload task panicked: {}", e))
+                .and_then(|r| r);
                 match state_res {
                     Ok(new_state) => {
                         let v = new_state.version;
@@ -293,16 +300,23 @@ impl AdminEngine {
             if let Some(ref registry) = self.service_tokens {
                 registry.replace_from_config(&parsed_cfg.service_tokens);
             }
-            let state_res = if let Some(ref registry) = self.service_tokens {
-                DynamicGatewayState::new_from_config_with_tokens(
-                    &parsed_cfg,
-                    content,
-                    new_version,
-                    registry.clone(),
-                )
-            } else {
-                DynamicGatewayState::new_from_config(&parsed_cfg, content, new_version)
-            };
+            let cfg_clone = parsed_cfg.clone();
+            let tokens_clone = self.service_tokens.clone();
+            let state_res = tokio::task::spawn_blocking(move || {
+                if let Some(registry) = tokens_clone {
+                    DynamicGatewayState::new_from_config_with_tokens(
+                        &cfg_clone,
+                        content,
+                        new_version,
+                        registry,
+                    )
+                } else {
+                    DynamicGatewayState::new_from_config(&cfg_clone, content, new_version)
+                }
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("Config reload task panicked: {}", e))
+            .and_then(|r| r);
             match state_res {
                 Ok(new_state) => {
                     let v = new_state.version;
@@ -360,7 +374,14 @@ impl AdminEngine {
         }
 
         let resp = if let Some(dynamic_state) = &self.dynamic_state {
-            match DynamicGatewayState::rescan_dns(dynamic_state) {
+            let ds_clone = Arc::clone(dynamic_state);
+            let rescan_res = tokio::task::spawn_blocking(move || {
+                DynamicGatewayState::rescan_dns(&ds_clone)
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("DNS rescan task panicked: {}", e))
+            .and_then(|r| r);
+            match rescan_res {
                 Ok(res) => res,
                 Err(e) => {
                     log::error!("DNS rescan failed: {}", e);

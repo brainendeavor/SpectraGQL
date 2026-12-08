@@ -57,7 +57,7 @@ impl CompositeServiceProxy {
             interceptor_ctx.operation_name = g.operation_name.clone();
             interceptor_ctx.operation_type = Some(g.operation_type.clone());
             interceptor_ctx.root_fields = g.root_fields.clone();
-            interceptor_ctx.json_body = Some(g.json_body().clone());
+            interceptor_ctx.json_body = Some(g.json_body_arc());
         }
 
         let mut req_parts = session.req_header().as_owned_parts();

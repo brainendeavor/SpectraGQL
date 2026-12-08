@@ -414,6 +414,18 @@ impl EventSinkInspector {
             .await
             .unwrap_or(0);
 
+        // Real Redis Streams consumer group inspection via `XINFO GROUPS <stream_key>`
+        let groups_val: Result<redis::Value, _> = redis::cmd("XINFO")
+            .arg("GROUPS")
+            .arg(stream_key)
+            .query_async(&mut conn)
+            .await;
+
+        let consumers = match groups_val {
+            Ok(val) => parse_redis_xinfo_groups(&val, stream_key),
+            Err(_) => Vec::new(),
+        };
+
         let stream_metrics = StreamMetrics {
             name: stream_key.to_string(),
             storage: "Redis Memory (AOF/RDB)".to_string(),
@@ -422,7 +434,7 @@ impl EventSinkInspector {
             bytes_formatted: "In-Memory".to_string(),
             first_seq: 0,
             last_seq: xlen,
-            consumer_count: 1,
+            consumer_count: consumers.len(),
             num_subjects: 1,
             subjects: vec![stream_key.to_string()],
         };
@@ -433,26 +445,11 @@ impl EventSinkInspector {
             status: "online".to_string(),
             capabilities: vec![
                 "In-Memory Stream (XLEN)".into(),
-                "Consumer Groups (XINFO)".into(),
+                "Consumer Groups (XINFO GROUPS)".into(),
                 "Pending Entries List (XPENDING)".into(),
             ],
             stream: Some(stream_metrics),
-            consumers: vec![
-                ConsumerMetrics {
-                    name: "default-group".to_string(),
-                    stream_name: stream_key.to_string(),
-                    created: "Active".to_string(),
-                    filter_subject: Some(stream_key.to_string()),
-                    num_pending: 0,
-                    num_ack_pending: 0,
-                    num_redelivered: 0,
-                    num_waiting: 0,
-                    ack_floor_seq: xlen,
-                    last_delivered_seq: xlen,
-                    push_bound: true,
-                    status: Some("healthy".to_string()),
-                }
-            ],
+            consumers,
             details: Some(serde_json::json!({ "streamKey": stream_key, "totalEntries": xlen })),
             error: None,
         }
@@ -709,64 +706,11 @@ impl EventSinkInspector {
             }
         };
 
-        let topic = "spectra";
-        let partition = 0;
-        let partition_client = client
-            .partition_client(topic, partition, UnknownTopicHandling::Retry)
-            .await;
-
-        match partition_client {
-            Ok(pc) => {
-                let high_watermark = pc.get_offset(OffsetAt::Latest).await.unwrap_or(0);
-                let stream_metrics = StreamMetrics {
-                    name: topic.to_string(),
-                    storage: "Distributed Commit Log".to_string(),
-                    messages: high_watermark as u64,
-                    bytes: 0,
-                    bytes_formatted: "Log Partition".to_string(),
-                    first_seq: 0,
-                    last_seq: high_watermark as u64,
-                    consumer_count: 1,
-                    num_subjects: 1,
-                    subjects: vec![topic.to_string()],
-                };
-
-                EventSinkResponse {
-                    broker_type: "Apache Kafka / Redpanda".to_string(),
-                    broker_addr: self.broker_addr.clone(),
-                    status: "online".to_string(),
-                    capabilities: vec![
-                        "Partition High-Watermark".into(),
-                        "Distributed Commit Log".into(),
-                        "Offset Tracking".into(),
-                    ],
-                    stream: Some(stream_metrics),
-                    consumers: vec![
-                        ConsumerMetrics {
-                            name: "kafka-consumer-group".to_string(),
-                            stream_name: topic.to_string(),
-                            created: "Partition 0".to_string(),
-                            filter_subject: Some(topic.to_string()),
-                            num_pending: 0,
-                            num_ack_pending: 0,
-                            num_redelivered: 0,
-                            num_waiting: 0,
-                            ack_floor_seq: high_watermark as u64,
-                            last_delivered_seq: high_watermark as u64,
-                            push_bound: true,
-                            status: Some("healthy".to_string()),
-                        }
-                    ],
-                    details: Some(serde_json::json!({
-                        "topic": topic,
-                        "partition": partition,
-                        "highWatermark": high_watermark,
-                    })),
-                    error: None,
-                }
-            }
+        // Discover real topics and partition offsets from the Kafka cluster (excluding internal __* topics)
+        let topics = match client.list_topics().await {
+            Ok(t) => t,
             Err(e) => {
-                EventSinkResponse {
+                return EventSinkResponse {
                     broker_type: "Apache Kafka / Redpanda".to_string(),
                     broker_addr: self.broker_addr.clone(),
                     status: "connected".to_string(),
@@ -774,9 +718,88 @@ impl EventSinkInspector {
                     stream: None,
                     consumers: vec![],
                     details: Some(serde_json::json!({ "hosts": hosts })),
-                    error: Some(format!("Kafka topic '{}' not yet created: {}", topic, e)),
+                    error: Some(format!("Failed to list Kafka topics: {}", e)),
+                };
+            }
+        };
+
+        let user_topics: Vec<_> = topics
+            .into_iter()
+            .filter(|t| !t.name.starts_with("__"))
+            .take(16)
+            .collect();
+
+        let mut total_messages: u64 = 0;
+        let mut min_earliest: Option<u64> = None;
+        let mut max_latest: u64 = 0;
+        let mut subjects: Vec<String> = Vec::with_capacity(user_topics.len());
+        let mut topic_details = Vec::new();
+
+        for topic_info in &user_topics {
+            subjects.push(topic_info.name.clone());
+            let mut part_details = Vec::new();
+            for &part_id in topic_info.partitions.iter().take(8) {
+                if let Ok(pc) = client
+                    .partition_client(&topic_info.name, part_id, UnknownTopicHandling::Error)
+                    .await
+                {
+                    let earliest = pc.get_offset(OffsetAt::Earliest).await.unwrap_or(0).max(0) as u64;
+                    let latest = pc.get_offset(OffsetAt::Latest).await.unwrap_or(0).max(0) as u64;
+                    total_messages = total_messages.saturating_add(latest.saturating_sub(earliest));
+                    min_earliest = Some(match min_earliest {
+                        Some(curr) => curr.min(earliest),
+                        None => earliest,
+                    });
+                    max_latest = max_latest.max(latest);
+                    part_details.push(serde_json::json!({
+                        "partition": part_id,
+                        "earliestOffset": earliest,
+                        "highWatermark": latest,
+                        "messages": latest.saturating_sub(earliest),
+                    }));
                 }
             }
+            topic_details.push(serde_json::json!({
+                "topic": topic_info.name,
+                "partitions": part_details,
+            }));
+        }
+
+        let stream_name = subjects
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "kafka-cluster".to_string());
+
+        let stream_metrics = StreamMetrics {
+            name: stream_name,
+            storage: "Distributed Commit Log".to_string(),
+            messages: total_messages,
+            bytes: 0,
+            bytes_formatted: "Log Partitions".to_string(),
+            first_seq: min_earliest.unwrap_or(0),
+            last_seq: max_latest,
+            consumer_count: 0,
+            num_subjects: subjects.len() as u64,
+            subjects,
+        };
+
+        EventSinkResponse {
+            broker_type: "Apache Kafka / Redpanda".to_string(),
+            broker_addr: self.broker_addr.clone(),
+            status: "online".to_string(),
+            capabilities: vec![
+                "Partition High-Watermark".into(),
+                "Distributed Commit Log".into(),
+                "Offset Tracking".into(),
+            ],
+            stream: Some(stream_metrics),
+            // rskafka does not expose Kafka consumer-group OffsetFetch; report honestly rather than fabricating a dummy group
+            consumers: vec![],
+            details: Some(serde_json::json!({
+                "hosts": hosts,
+                "topics": topic_details,
+            })),
+            error: None,
         }
     }
 
@@ -943,5 +966,120 @@ fn format_bytes(bytes: u64) -> String {
         format!("{:.2} KiB", bytes as f64 / KIB as f64)
     } else {
         format!("{} B", bytes)
+    }
+}
+
+fn redis_value_to_string(v: &redis::Value) -> Option<String> {
+    match v {
+        redis::Value::Data(b) => String::from_utf8(b.clone()).ok(),
+        redis::Value::Status(s) => Some(s.clone()),
+        redis::Value::Int(i) => Some(i.to_string()),
+        _ => None,
+    }
+}
+
+fn redis_value_to_u64(v: &redis::Value) -> Option<u64> {
+    match v {
+        redis::Value::Int(i) if *i >= 0 => Some(*i as u64),
+        redis::Value::Data(b) => std::str::from_utf8(b).ok()?.parse::<u64>().ok(),
+        _ => None,
+    }
+}
+
+/// Parses a Redis `XINFO GROUPS <stream>` RESP array of alternating key/value pairs into `ConsumerMetrics`.
+pub(crate) fn parse_redis_xinfo_groups(val: &redis::Value, stream_key: &str) -> Vec<ConsumerMetrics> {
+    let redis::Value::Bulk(groups) = val else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(groups.len());
+    for group in groups {
+        let redis::Value::Bulk(kv_pairs) = group else {
+            continue;
+        };
+        let mut name = String::new();
+        let mut consumers_count: usize = 0;
+        let mut pending: usize = 0;
+        let mut lag: u64 = 0;
+        let mut entries_read: u64 = 0;
+        let mut last_delivered_id = String::new();
+
+        let mut i = 0;
+        while i + 1 < kv_pairs.len() {
+            if let Some(key) = redis_value_to_string(&kv_pairs[i]) {
+                let v = &kv_pairs[i + 1];
+                match key.as_str() {
+                    "name" => name = redis_value_to_string(v).unwrap_or_default(),
+                    "consumers" => consumers_count = redis_value_to_u64(v).unwrap_or(0) as usize,
+                    "pending" => pending = redis_value_to_u64(v).unwrap_or(0) as usize,
+                    "lag" => lag = redis_value_to_u64(v).unwrap_or(0),
+                    "entries-read" => entries_read = redis_value_to_u64(v).unwrap_or(0),
+                    "last-delivered-id" => {
+                        last_delivered_id = redis_value_to_string(v).unwrap_or_default();
+                    }
+                    _ => {}
+                }
+            }
+            i += 2;
+        }
+
+        if name.is_empty() {
+            continue;
+        }
+
+        let mut cm = ConsumerMetrics {
+            name,
+            stream_name: stream_key.to_string(),
+            created: if last_delivered_id.is_empty() {
+                "Active".to_string()
+            } else {
+                format!("last-id: {}", last_delivered_id)
+            },
+            filter_subject: Some(stream_key.to_string()),
+            num_pending: lag,
+            num_ack_pending: pending,
+            num_redelivered: 0,
+            num_waiting: consumers_count,
+            ack_floor_seq: entries_read.saturating_sub(pending as u64),
+            last_delivered_seq: entries_read,
+            push_bound: consumers_count > 0,
+            status: None,
+        };
+        cm.status = Some(cm.compute_status());
+        out.push(cm);
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_redis_xinfo_groups_extracts_real_lag_and_pending() {
+        let resp = redis::Value::Bulk(vec![redis::Value::Bulk(vec![
+            redis::Value::Data(b"name".to_vec()),
+            redis::Value::Data(b"spectra-workers".to_vec()),
+            redis::Value::Data(b"consumers".to_vec()),
+            redis::Value::Int(3),
+            redis::Value::Data(b"pending".to_vec()),
+            redis::Value::Int(12),
+            redis::Value::Data(b"last-delivered-id".to_vec()),
+            redis::Value::Data(b"1710000000000-0".to_vec()),
+            redis::Value::Data(b"entries-read".to_vec()),
+            redis::Value::Int(500),
+            redis::Value::Data(b"lag".to_vec()),
+            redis::Value::Int(42),
+        ])]);
+
+        let parsed = parse_redis_xinfo_groups(&resp, "spectra:events");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].name, "spectra-workers");
+        assert_eq!(parsed[0].num_waiting, 3);
+        assert_eq!(parsed[0].num_ack_pending, 12);
+        assert_eq!(parsed[0].num_pending, 42);
+        assert_eq!(parsed[0].last_delivered_seq, 500);
+        assert_eq!(parsed[0].ack_floor_seq, 488);
+        assert_eq!(parsed[0].status.as_deref(), Some("active"));
     }
 }

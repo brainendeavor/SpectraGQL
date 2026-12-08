@@ -49,7 +49,7 @@ pub struct InterceptorContext {
     pub operation_name: Option<String>,
     pub operation_type: Option<GraphQLOperationType>,
     pub root_fields: Vec<String>,
-    pub json_body: Option<serde_json::Value>,
+    pub json_body: Option<std::sync::Arc<serde_json::Value>>,
     pub metadata: HashMap<String, String>,
     pub extensions: HashMap<String, serde_json::Value>,
     pub duration_ms: u64,

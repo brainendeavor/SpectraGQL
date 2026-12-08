@@ -132,6 +132,39 @@ impl CelAction {
     }
 }
 
+/// Pre-computed bitmask of top-level CEL variables referenced by a compiled `CelRequestInterceptor`.
+/// Avoids allocating unused `cel::Value` trees (e.g. full JSON `body`, `headers`, `claims`) on the hot path.
+#[derive(Clone, Copy, Debug)]
+struct CelRequestVarMask {
+    headers: bool,
+    request: bool,
+    operation_name: bool,
+    variables: bool,
+    query: bool,
+    body: bool,
+    raw_body: bool,
+    claims: bool,
+}
+
+impl CelRequestVarMask {
+    fn from_program(program: &Program) -> Self {
+        let refs = program.references();
+        let vars = refs.variables();
+        let has = |name: &str| vars.iter().any(|v| *v == name);
+        let request = has("request");
+        Self {
+            headers: has("headers") || request,
+            request,
+            operation_name: has("operation_name"),
+            variables: has("variables"),
+            query: has("query"),
+            body: has("body"),
+            raw_body: has("raw_body"),
+            claims: has("claims") || has("auth"),
+        }
+    }
+}
+
 /// Request interceptor that evaluates a declarative CEL expression against the request context.
 /// In Reject mode: if true, passes; if false, rejects.
 /// In Audit mode: if true, flags audit without rejecting.
@@ -139,6 +172,7 @@ impl CelAction {
 pub struct CelRequestInterceptor {
     name: String,
     program: Arc<Program>,
+    var_mask: CelRequestVarMask,
     status_code: http::StatusCode,
     rejection_code: String,
     rejection_message: String,
@@ -175,9 +209,11 @@ impl CelRequestInterceptor {
     ) -> Result<Self, String> {
         let program = Program::compile(expression)
             .map_err(|e| format!("Failed to compile CEL expression '{}': {:?}", expression, e))?;
+        let var_mask = CelRequestVarMask::from_program(&program);
         Ok(Self {
             name: name.into(),
             program: Arc::new(program),
+            var_mask,
             status_code: status_code.unwrap_or(http::StatusCode::FORBIDDEN),
             rejection_code: rejection_code
                 .map(|c| c.into())
@@ -199,143 +235,162 @@ impl RequestInterceptor for CelRequestInterceptor {
         body: &str,
     ) -> InterceptorVerdict {
         let mut cel_ctx = Context::default();
+        let mask = self.var_mask;
 
-        // 1. Headers map
-        let mut headers_map = HashMap::new();
-        for (k, v) in &parts.headers {
-            if let Ok(s) = v.to_str() {
-                headers_map.insert(
-                    cel::objects::Key::String(Arc::new(k.as_str().to_string())),
-                    Value::String(Arc::new(s.to_string())),
-                );
+        // 1. Headers & Request map (only built if referenced by the CEL expression)
+        if mask.headers {
+            let mut headers_map = HashMap::with_capacity(parts.headers.len());
+            for (k, v) in &parts.headers {
+                if let Ok(s) = v.to_str() {
+                    headers_map.insert(
+                        cel::objects::Key::String(Arc::new(k.as_str().to_string())),
+                        Value::String(Arc::new(s.to_string())),
+                    );
+                }
             }
-        }
-        let headers_val = Value::Map(cel::objects::Map {
-            map: Arc::new(headers_map),
-        });
-        cel_ctx.add_variable("headers", headers_val.clone());
+            let headers_val = Value::Map(cel::objects::Map {
+                map: Arc::new(headers_map),
+            });
 
-        // 2. Request object: method, uri, path, headers
-        let mut req_map = HashMap::new();
-        req_map.insert(
-            KEY_METHOD.clone(),
-            Value::String(Arc::new(parts.method.to_string())),
-        );
-        req_map.insert(
-            KEY_URI.clone(),
-            Value::String(Arc::new(parts.uri.to_string())),
-        );
-        req_map.insert(
-            KEY_PATH.clone(),
-            Value::String(Arc::new(parts.uri.path().to_string())),
-        );
-        req_map.insert(
-            KEY_HEADERS.clone(),
-            headers_val,
-        );
-        cel_ctx.add_variable(
-            "request",
-            Value::Map(cel::objects::Map {
-                map: Arc::new(req_map),
-            }),
-        );
-
-        // 3. Operation name
-        if let Some(name) = &ctx.operation_name {
-            cel_ctx.add_variable("operation_name", Value::String(Arc::new(name.clone())));
-        } else {
-            cel_ctx.add_variable("operation_name", Value::Null);
-        }
-
-        // 4. Variables & query from parsed body if JSON (reuse pre-parsed Value from ctx if available)
-        let parsed_json_holder;
-        let json_body_opt = if let Some(ref j) = ctx.json_body {
-            Some(j)
-        } else if let Ok(j) = serde_json::from_str::<serde_json::Value>(body) {
-            parsed_json_holder = j;
-            Some(&parsed_json_holder)
-        } else {
-            None
-        };
-
-        if let Some(json_body) = json_body_opt {
-            if let Some(vars) = json_body.get("variables") {
-                cel_ctx.add_variable("variables", json_to_cel(vars));
-            } else {
+            if mask.request {
+                let mut req_map = HashMap::with_capacity(4);
+                req_map.insert(
+                    KEY_METHOD.clone(),
+                    Value::String(Arc::new(parts.method.to_string())),
+                );
+                req_map.insert(
+                    KEY_URI.clone(),
+                    Value::String(Arc::new(parts.uri.to_string())),
+                );
+                req_map.insert(
+                    KEY_PATH.clone(),
+                    Value::String(Arc::new(parts.uri.path().to_string())),
+                );
+                req_map.insert(KEY_HEADERS.clone(), headers_val.clone());
                 cel_ctx.add_variable(
-                    "variables",
+                    "request",
                     Value::Map(cel::objects::Map {
-                        map: Arc::new(HashMap::new()),
+                        map: Arc::new(req_map),
                     }),
                 );
             }
-            if let Some(q) = json_body.get("query").and_then(|q| q.as_str()) {
-                cel_ctx.add_variable("query", Value::String(Arc::new(q.to_string())));
-            }
-            cel_ctx.add_variable("body", json_to_cel(json_body));
-        } else {
-            cel_ctx.add_variable(
-                "variables",
-                Value::Map(cel::objects::Map {
-                    map: Arc::new(HashMap::new()),
-                }),
-            );
-            cel_ctx.add_variable("body", Value::String(Arc::new(body.to_string())));
+            cel_ctx.add_variable("headers", headers_val);
         }
-        cel_ctx.add_variable("raw_body", Value::String(Arc::new(body.to_string())));
 
-        // 5. Claims & Auth context (Subject, Roles, Tenant, Permissions)
-        let mut claims_map = HashMap::new();
-        if let Some(ref c) = ctx.claims {
-            claims_map.insert(
-                KEY_SUB.clone(),
-                c.subject.as_ref().map(|s| Value::String(Arc::new(s.clone()))).unwrap_or(Value::Null),
-            );
-            claims_map.insert(
-                KEY_SUBJECT.clone(),
-                c.subject.as_ref().map(|s| Value::String(Arc::new(s.clone()))).unwrap_or(Value::Null),
-            );
-            claims_map.insert(
-                KEY_TENANT_ID.clone(),
-                c.tenant_id.as_ref().map(|s| Value::String(Arc::new(s.clone()))).unwrap_or(Value::Null),
-            );
-            claims_map.insert(
-                KEY_ORG_ID.clone(),
-                c.tenant_id.as_ref().map(|s| Value::String(Arc::new(s.clone()))).unwrap_or(Value::Null),
-            );
-            let roles_list: Vec<Value> = c.roles.iter().map(|r| Value::String(Arc::new(r.clone()))).collect();
-            claims_map.insert(
-                KEY_ROLES.clone(),
-                Value::List(Arc::new(roles_list)),
-            );
-            let perms_list: Vec<Value> = c.permissions.iter().map(|p| Value::String(Arc::new(p.clone()))).collect();
-            claims_map.insert(
-                KEY_PERMISSIONS.clone(),
-                Value::List(Arc::new(perms_list)),
-            );
-            claims_map.insert(
-                KEY_IS_AUTHENTICATED.clone(),
-                Value::Bool(c.subject.is_some()),
-            );
-            claims_map.insert(
-                KEY_RAW.clone(),
-                json_to_cel(&c.raw_claims),
-            );
-        } else {
-            claims_map.insert(KEY_SUB.clone(), Value::Null);
-            claims_map.insert(KEY_SUBJECT.clone(), Value::Null);
-            claims_map.insert(KEY_TENANT_ID.clone(), Value::Null);
-            claims_map.insert(KEY_ORG_ID.clone(), Value::Null);
-            claims_map.insert(KEY_ROLES.clone(), Value::List(Arc::new(Vec::new())));
-            claims_map.insert(KEY_PERMISSIONS.clone(), Value::List(Arc::new(Vec::new())));
-            claims_map.insert(KEY_IS_AUTHENTICATED.clone(), Value::Bool(false));
-            claims_map.insert(KEY_RAW.clone(), Value::Null);
+        // 3. Operation name
+        if mask.operation_name {
+            if let Some(name) = &ctx.operation_name {
+                cel_ctx.add_variable("operation_name", Value::String(Arc::new(name.clone())));
+            } else {
+                cel_ctx.add_variable("operation_name", Value::Null);
+            }
         }
-        let claims_val = Value::Map(cel::objects::Map {
-            map: Arc::new(claims_map),
-        });
-        cel_ctx.add_variable("claims", claims_val.clone());
-        cel_ctx.add_variable("auth", claims_val);
+
+        // 4. Variables, query & body (only parsed/converted if referenced by the CEL expression)
+        if mask.variables || mask.query || mask.body {
+            let parsed_json_holder;
+            let json_body_opt = if let Some(ref j) = ctx.json_body {
+                Some(j.as_ref())
+            } else if let Ok(j) = serde_json::from_str::<serde_json::Value>(body) {
+                parsed_json_holder = j;
+                Some(&parsed_json_holder)
+            } else {
+                None
+            };
+
+            if let Some(json_body) = json_body_opt {
+                if mask.variables {
+                    if let Some(vars) = json_body.get("variables") {
+                        cel_ctx.add_variable("variables", json_to_cel(vars));
+                    } else {
+                        cel_ctx.add_variable(
+                            "variables",
+                            Value::Map(cel::objects::Map {
+                                map: Arc::new(HashMap::new()),
+                            }),
+                        );
+                    }
+                }
+                if mask.query {
+                    if let Some(q) = json_body.get("query").and_then(|q| q.as_str()) {
+                        cel_ctx.add_variable("query", Value::String(Arc::new(q.to_string())));
+                    }
+                }
+                if mask.body {
+                    cel_ctx.add_variable("body", json_to_cel(json_body));
+                }
+            } else {
+                if mask.variables {
+                    cel_ctx.add_variable(
+                        "variables",
+                        Value::Map(cel::objects::Map {
+                            map: Arc::new(HashMap::new()),
+                        }),
+                    );
+                }
+                if mask.body {
+                    cel_ctx.add_variable("body", Value::String(Arc::new(body.to_string())));
+                }
+            }
+        }
+        if mask.raw_body {
+            cel_ctx.add_variable("raw_body", Value::String(Arc::new(body.to_string())));
+        }
+
+        // 5. Claims & Auth context (only built if referenced by the CEL expression)
+        if mask.claims {
+            let mut claims_map = HashMap::with_capacity(8);
+            if let Some(ref c) = ctx.claims {
+                claims_map.insert(
+                    KEY_SUB.clone(),
+                    c.subject.as_ref().map(|s| Value::String(Arc::new(s.clone()))).unwrap_or(Value::Null),
+                );
+                claims_map.insert(
+                    KEY_SUBJECT.clone(),
+                    c.subject.as_ref().map(|s| Value::String(Arc::new(s.clone()))).unwrap_or(Value::Null),
+                );
+                claims_map.insert(
+                    KEY_TENANT_ID.clone(),
+                    c.tenant_id.as_ref().map(|s| Value::String(Arc::new(s.clone()))).unwrap_or(Value::Null),
+                );
+                claims_map.insert(
+                    KEY_ORG_ID.clone(),
+                    c.tenant_id.as_ref().map(|s| Value::String(Arc::new(s.clone()))).unwrap_or(Value::Null),
+                );
+                let roles_list: Vec<Value> = c.roles.iter().map(|r| Value::String(Arc::new(r.clone()))).collect();
+                claims_map.insert(
+                    KEY_ROLES.clone(),
+                    Value::List(Arc::new(roles_list)),
+                );
+                let perms_list: Vec<Value> = c.permissions.iter().map(|p| Value::String(Arc::new(p.clone()))).collect();
+                claims_map.insert(
+                    KEY_PERMISSIONS.clone(),
+                    Value::List(Arc::new(perms_list)),
+                );
+                claims_map.insert(
+                    KEY_IS_AUTHENTICATED.clone(),
+                    Value::Bool(c.subject.is_some()),
+                );
+                claims_map.insert(
+                    KEY_RAW.clone(),
+                    json_to_cel(&c.raw_claims),
+                );
+            } else {
+                claims_map.insert(KEY_SUB.clone(), Value::Null);
+                claims_map.insert(KEY_SUBJECT.clone(), Value::Null);
+                claims_map.insert(KEY_TENANT_ID.clone(), Value::Null);
+                claims_map.insert(KEY_ORG_ID.clone(), Value::Null);
+                claims_map.insert(KEY_ROLES.clone(), Value::List(Arc::new(Vec::new())));
+                claims_map.insert(KEY_PERMISSIONS.clone(), Value::List(Arc::new(Vec::new())));
+                claims_map.insert(KEY_IS_AUTHENTICATED.clone(), Value::Bool(false));
+                claims_map.insert(KEY_RAW.clone(), Value::Null);
+            }
+            let claims_val = Value::Map(cel::objects::Map {
+                map: Arc::new(claims_map),
+            });
+            cel_ctx.add_variable("claims", claims_val.clone());
+            cel_ctx.add_variable("auth", claims_val);
+        }
 
         let eval_result = self.program.execute(&cel_ctx);
         match self.action {

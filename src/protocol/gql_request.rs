@@ -1,4 +1,5 @@
 use std::fmt::Debug;
+use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
@@ -57,9 +58,7 @@ pub struct GraphQLRequestInfo {
     pub operation_name: Option<String>,
     pub root_fields: Vec<String>,
     raw_body: Option<String>,
-    json_body: serde_json::Value,
-    #[serde(skip)]
-    parsed_body: Option<GraphQLRequestBody>,
+    json_body: Arc<serde_json::Value>,
 }
 
 impl GraphQLRequestInfo {
@@ -69,8 +68,7 @@ impl GraphQLRequestInfo {
             operation_name: None,
             root_fields: Vec::new(),
             raw_body: None,
-            json_body: serde_json::Value::Null,
-            parsed_body: None,
+            json_body: Arc::new(serde_json::Value::Null),
         };
         if let Err(e) = gql_request_info.set_request_json(request_json) {
             log::error!("Invalid JSON for gql request: {}", e);
@@ -90,28 +88,40 @@ impl GraphQLRequestInfo {
     pub fn set_request_json(&mut self, request_json: &str) -> Result<&mut Self> {
         self.raw_body = Some(request_json.to_string());
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(request_json) {
-            let query = val.get("query").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let operation_name = val.get("operationName").and_then(|v| v.as_str()).map(|s| s.to_string());
             if self.operation_name.is_none() {
-                self.operation_name = operation_name.clone();
+                self.operation_name = val
+                    .get("operationName")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
             }
-            let variables = val.get("variables").cloned();
-            let extensions = val.get("extensions").cloned();
-            self.parsed_body = Some(GraphQLRequestBody {
-                query,
-                operation_name,
-                variables,
-                extensions,
-            });
-            self.json_body = val;
+            self.json_body = Arc::new(val);
         }
         Ok(self)
     }
 
     pub fn gql_request_body(&self) -> Result<GraphQLRequestBody> {
-        self.parsed_body
-            .clone()
-            .ok_or_else(|| anyhow!("Request body has not been set or is invalid JSON."))
+        if self.json_body.is_null() {
+            return Err(anyhow!("Request body has not been set or is invalid JSON."));
+        }
+        let query = self
+            .json_body
+            .get("query")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let operation_name = self
+            .json_body
+            .get("operationName")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let variables = self.json_body.get("variables").cloned();
+        let extensions = self.json_body.get("extensions").cloned();
+        Ok(GraphQLRequestBody {
+            query,
+            operation_name,
+            variables,
+            extensions,
+        })
     }
 
     #[inline]
@@ -119,17 +129,17 @@ impl GraphQLRequestInfo {
         &self.json_body
     }
 
+    #[inline]
+    pub fn json_body_arc(&self) -> Arc<serde_json::Value> {
+        Arc::clone(&self.json_body)
+    }
+
     pub fn sanitize(&mut self, sanitizer: &crate::interceptors::Sanitizer) {
         if let Some(raw) = self.raw_body.as_mut() {
             *raw = sanitizer.sanitize_json_str(raw);
         }
         if !self.json_body.is_null() {
-            sanitizer.sanitize_value(&mut self.json_body);
-        }
-        if let Some(body) = self.parsed_body.as_mut() {
-            if let Some(vars) = body.variables.as_mut() {
-                sanitizer.sanitize_value(vars);
-            }
+            sanitizer.sanitize_value(Arc::make_mut(&mut self.json_body));
         }
     }
 }
