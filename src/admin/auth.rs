@@ -104,17 +104,15 @@ impl AdminEngine {
     pub(crate) fn is_authorized_for_client(&self, session: &Session, client_ip: &IpAddr) -> bool {
         let expected_token = std::env::var("SPECTRA_ADMIN_TOKEN")
             .ok()
-            .or_else(|| std::env::var("SPECTRA_DEPLOY_TOKEN").ok())
-            .or_else(|| std::env::var("SPECTRAGQL_DEPLOY_TOKEN").ok())
-            .or_else(|| self.config.deploy_token.clone());
+            .filter(|t| !t.trim().is_empty());
 
         let expected = match expected_token {
-            Some(t) if !t.trim().is_empty() => t,
-            _ => {
+            Some(t) => t,
+            None => {
                 // Bind-aware fail-closed policy:
                 // Only allow unauthenticated admin access when bound exclusively to loopback
                 // AND the request originates from loopback. Non-loopback binds (e.g. 0.0.0.0)
-                // fail closed until SPECTRA_ADMIN_TOKEN or SPECTRA_DEPLOY_TOKEN is configured.
+                // fail closed until SPECTRA_ADMIN_TOKEN is configured.
                 if self.is_admin_bind_loopback() && client_ip.is_loopback() {
                     return true;
                 }
@@ -160,9 +158,6 @@ impl AdminEngine {
     pub(crate) async fn handle_auth_verify(&self, session: &mut Session) -> pingora::Result<bool> {
         let auth_required = std::env::var("SPECTRA_ADMIN_TOKEN")
             .ok()
-            .or_else(|| std::env::var("SPECTRA_DEPLOY_TOKEN").ok())
-            .or_else(|| std::env::var("SPECTRAGQL_DEPLOY_TOKEN").ok())
-            .or_else(|| self.config.deploy_token.clone())
             .map(|t| !t.trim().is_empty())
             .unwrap_or(false);
 

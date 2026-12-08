@@ -787,6 +787,14 @@ impl SpectraConfig {
         } else {
             builder
         };
+        let builder = if let Ok(admin_bind) = env::var("SPECTRA_ADMIN_BIND_ADDR")
+            .or_else(|_| env::var("SPECTRA_ADMIN__BIND_ADDR"))
+            .or_else(|_| env::var("SPECTRAGQL_ADMIN_BIND_ADDR"))
+        {
+            builder.set_override("admin.bind_addr", admin_bind)?
+        } else {
+            builder
+        };
 
         let config_builder = builder.build()?;
         config_builder.try_deserialize()
@@ -801,6 +809,14 @@ impl SpectraConfig {
 
         let builder = if let Ok(bind) = env::var("SPECTRA_BIND_ADDR").or_else(|_| env::var("SPECTRAGQL_BIND_ADDR")) {
             builder.set_override("bind_addr", bind)?
+        } else {
+            builder
+        };
+        let builder = if let Ok(admin_bind) = env::var("SPECTRA_ADMIN_BIND_ADDR")
+            .or_else(|_| env::var("SPECTRA_ADMIN__BIND_ADDR"))
+            .or_else(|_| env::var("SPECTRAGQL_ADMIN_BIND_ADDR"))
+        {
+            builder.set_override("admin.bind_addr", admin_bind)?
         } else {
             builder
         };

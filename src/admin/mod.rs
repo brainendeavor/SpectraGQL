@@ -190,7 +190,7 @@ impl AdminEngine {
             if !is_public_ui_or_status && !self.is_authorized_for_client(session, &client_ip) {
                 let err = serde_json::json!({
                     "error": "Unauthorized",
-                    "message": "Admin API requires a valid SPECTRA_ADMIN_TOKEN or SPECTRA_DEPLOY_TOKEN"
+                    "message": "Admin API requires a valid SPECTRA_ADMIN_TOKEN"
                 });
                 return self.respond_json(session, 401, &err).await;
             }
@@ -316,9 +316,6 @@ impl AdminEngine {
 
         let auth_required = std::env::var("SPECTRA_ADMIN_TOKEN")
             .ok()
-            .or_else(|| std::env::var("SPECTRA_DEPLOY_TOKEN").ok())
-            .or_else(|| std::env::var("SPECTRAGQL_DEPLOY_TOKEN").ok())
-            .or_else(|| self.config.deploy_token.clone())
             .map(|t| !t.trim().is_empty())
             .unwrap_or(false);
 
