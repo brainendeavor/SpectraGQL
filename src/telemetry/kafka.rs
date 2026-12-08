@@ -35,6 +35,7 @@ pub struct KafkaDispatch {
     topic_prefix: String,
     partition: i32,
     client: Arc<OnceCell<Client>>,
+    partition_clients: Arc<tokio::sync::RwLock<std::collections::HashMap<String, Arc<rskafka::client::partition::PartitionClient>>>>,
 }
 
 impl KafkaDispatch {
@@ -53,6 +54,7 @@ impl KafkaDispatch {
             topic_prefix: prefix.to_string(),
             partition,
             client: Arc::new(OnceCell::new()),
+            partition_clients: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
         }
     }
 
@@ -96,7 +98,16 @@ impl KafkaDispatch {
             .await
     }
 
-    async fn produce_record(&self, topic: &str, record: Record) -> pingora::Result<()> {
+    async fn get_or_create_partition_client(
+        &self,
+        topic: &str,
+    ) -> pingora::Result<Arc<rskafka::client::partition::PartitionClient>> {
+        {
+            let guard = self.partition_clients.read().await;
+            if let Some(pc) = guard.get(topic) {
+                return Ok(Arc::clone(pc));
+            }
+        }
         let client = self.get_client().await.map_err(|e| {
             log::error!("KafkaDispatch: connection error: {}", e);
             pingora::Error::explain(
@@ -104,24 +115,34 @@ impl KafkaDispatch {
                 format!("Kafka connection error: {}", e),
             )
         })?;
+        let pc = Arc::new(
+            client
+                .partition_client(topic.to_string(), self.partition, UnknownTopicHandling::Retry)
+                .await
+                .map_err(|e| {
+                    log::error!("KafkaDispatch: failed to get partition client for topic '{}': {}", topic, e);
+                    pingora::Error::explain(
+                        pingora::ErrorType::ConnectError,
+                        format!("Kafka partition error: {}", e),
+                    )
+                })?,
+        );
+        let mut guard = self.partition_clients.write().await;
+        guard.insert(topic.to_string(), Arc::clone(&pc));
+        Ok(pc)
+    }
 
-        let partition_client = client
-            .partition_client(topic.to_string(), self.partition, UnknownTopicHandling::Retry)
-            .await
-            .map_err(|e| {
-                log::error!("KafkaDispatch: failed to get partition client for topic '{}': {}", topic, e);
-                pingora::Error::explain(
-                    pingora::ErrorType::ConnectError,
-                    format!("Kafka partition error: {}", e),
-                )
-            })?;
+    async fn produce_record(&self, topic: &str, record: Record) -> pingora::Result<()> {
+        let partition_client = self.get_or_create_partition_client(topic).await?;
 
         match partition_client.produce(vec![record], Compression::default()).await {
             Ok(offsets) => {
-                log::info!("KafkaDispatch: produced to '{}' [p:{}], offsets: {:?}", topic, self.partition, offsets);
+                log::debug!("KafkaDispatch: produced to '{}' [p:{}], offsets: {:?}", topic, self.partition, offsets);
                 Ok(())
             }
             Err(e) => {
+                // Evict stale partition client on error so the next call reconnects cleanly
+                self.partition_clients.write().await.remove(topic);
                 log::error!("KafkaDispatch: produce to '{}' failed: {}", topic, e);
                 Err(pingora::Error::explain(
                     pingora::ErrorType::WriteError,
