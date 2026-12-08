@@ -48,6 +48,7 @@ pub struct InterceptorContext {
     pub hlc: HlcTimestamp,
     pub operation_name: Option<String>,
     pub operation_type: Option<GraphQLOperationType>,
+    pub root_fields: Vec<String>,
     pub json_body: Option<serde_json::Value>,
     pub metadata: HashMap<String, String>,
     pub extensions: HashMap<String, serde_json::Value>,
@@ -62,6 +63,7 @@ impl InterceptorContext {
             hlc,
             operation_name: None,
             operation_type: None,
+            root_fields: Vec::new(),
             json_body: None,
             metadata: HashMap::new(),
             extensions: HashMap::new(),
@@ -80,6 +82,11 @@ impl InterceptorContext {
         self
     }
 
+    pub fn with_root_fields(mut self, root_fields: Vec<String>) -> Self {
+        self.root_fields = root_fields;
+        self
+    }
+
     pub fn with_claims(mut self, claims: AuthClaims) -> Self {
         self.claims = Some(claims);
         self
@@ -91,7 +98,7 @@ impl InterceptorContext {
 
     pub fn has_role(&self, role: &str) -> bool {
         if let Some(ref c) = self.claims {
-            c.roles.iter().any(|r| r == role || r == "*")
+            c.roles.iter().any(|r| r == role)
         } else {
             false
         }
@@ -99,7 +106,7 @@ impl InterceptorContext {
 
     pub fn has_any_role(&self, roles: &[&str]) -> bool {
         if let Some(ref c) = self.claims {
-            c.roles.iter().any(|r| r == "*" || roles.contains(&r.as_str()))
+            c.roles.iter().any(|r| roles.contains(&r.as_str()))
         } else {
             false
         }
@@ -107,8 +114,8 @@ impl InterceptorContext {
 
     pub fn has_permission(&self, perm: &str) -> bool {
         if let Some(ref c) = self.claims {
-            c.permissions.iter().any(|p| p == perm || p == "*")
-                || c.roles.iter().any(|r| r == "admin" || r == "*")
+            c.permissions.iter().any(|p| p == perm)
+                || c.roles.iter().any(|r| r == "admin")
         } else {
             false
         }

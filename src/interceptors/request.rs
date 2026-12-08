@@ -171,10 +171,15 @@ impl RequestInterceptor for DeployAuthInterceptor {
         parts: &mut http::request::Parts,
         _body: &str,
     ) -> InterceptorVerdict {
-        let op_name = ctx.operation_name.as_deref().unwrap_or("").to_ascii_lowercase();
-        let is_deploy_op = op_name.contains("deployfluxcell")
-            || op_name.contains("activatefluxcell")
-            || op_name.contains("removefluxcell");
+        let is_deploy_name = |name: &str| {
+            let lower = name.to_ascii_lowercase();
+            lower.contains("deployfluxcell")
+                || lower.contains("activatefluxcell")
+                || lower.contains("removefluxcell")
+        };
+
+        let is_deploy_op = ctx.operation_name.as_deref().map_or(false, is_deploy_name)
+            || ctx.root_fields.iter().any(|f| is_deploy_name(f));
 
         if !is_deploy_op {
             return InterceptorVerdict::Pass;
@@ -237,6 +242,11 @@ impl RequestInterceptor for ServiceTokenInterceptor {
         parts: &mut http::request::Parts,
         _body: &str,
     ) -> InterceptorVerdict {
+        // Defense-in-depth: unconditionally strip client-supplied identity headers
+        parts.headers.remove("x-user-id");
+        parts.headers.remove("x-tenant-id");
+        parts.headers.remove("x-user-roles");
+
         let op_name = ctx.operation_name.as_deref().unwrap_or("");
         let auth_header = parts
             .headers
@@ -258,13 +268,41 @@ impl RequestInterceptor for ServiceTokenInterceptor {
                 .map(|s| s.as_str())
                 .or_else(|| parts.headers.get("x-spectra-app").and_then(|h| h.to_str().ok()));
             let req_upstream = ctx.metadata.get("target_upstream_pool").map(|s| s.as_str());
-            if let Some(claims) =
+
+            // Validate scope against all expanded root fields if present, otherwise operation_name
+            let claims_opt = if !ctx.root_fields.is_empty() {
+                let mut resolved = None;
+                let mut all_allowed = true;
+                for field in &ctx.root_fields {
+                    match self.registry.authenticate_with_scope(token, req_app, req_upstream, field) {
+                        Some(c) => resolved = Some(c),
+                        None => {
+                            all_allowed = false;
+                            break;
+                        }
+                    }
+                }
+                if all_allowed { resolved } else { None }
+            } else {
                 self.registry
                     .authenticate_with_scope(token, req_app, req_upstream, op_name)
-            {
+            };
+
+            if let Some(claims) = claims_opt {
                 if let Some(ref sub) = claims.subject {
                     if let Ok(v) = http::HeaderValue::from_str(sub) {
                         parts.headers.insert("x-user-id", v);
+                    }
+                }
+                if let Some(ref tid) = claims.tenant_id {
+                    if let Ok(v) = http::HeaderValue::from_str(tid) {
+                        parts.headers.insert("x-tenant-id", v);
+                    }
+                }
+                if !claims.roles.is_empty() {
+                    let roles_csv = claims.roles.join(",");
+                    if let Ok(v) = http::HeaderValue::from_str(&roles_csv) {
+                        parts.headers.insert("x-user-roles", v);
                     }
                 }
                 ctx.claims = Some(claims);

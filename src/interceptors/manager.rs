@@ -159,11 +159,13 @@ impl InterceptorManager {
 
                     let timeout_ms = ic.timeout_ms.unwrap_or(config.wasm.default_timeout_ms);
                     let fail_mode = ic.fail_mode.unwrap_or_default();
+                    let cooloff_secs = ic
+                        .cooloff_duration_secs
+                        .or_else(|| ic.circuit_breaker_reset_ms.map(|ms| (ms / 1000).max(1)))
+                        .unwrap_or(30);
                     let circuit_breaker = CircuitBreakerConfig {
                         consecutive_failure_threshold: ic.failure_threshold.unwrap_or(5),
-                        cooloff_duration: std::time::Duration::from_secs(
-                            ic.cooloff_duration_secs.unwrap_or(30),
-                        ),
+                        cooloff_duration: std::time::Duration::from_secs(cooloff_secs),
                     };
 
                     let plugin_config = WasmPluginConfig {
@@ -174,6 +176,15 @@ impl InterceptorManager {
                     };
 
                     if path.ends_with(".cwasm") {
+                        let cwasm_allowed = std::env::var("SPECTRA_ENABLE_CWASM")
+                            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                            .unwrap_or(false);
+                        if !cwasm_allowed {
+                            bail!(
+                                "Loading precompiled .cwasm '{}' is disabled by default for security (set SPECTRA_ENABLE_CWASM=true only for trusted startup-time artifacts)",
+                                path
+                            );
+                        }
                         eval.load_cwasm_file(name, std::path::Path::new(path), plugin_config)
                             .with_context(|| format!("Failed to load precompiled .cwasm from '{}'", path))?;
                     } else if path.ends_with(".wat") {
@@ -374,12 +385,33 @@ impl InterceptorManager {
     }
 
     /// Composes the request pipeline for an operation: global interceptors always run first,
-    /// followed by any route-specific interceptors.
+    /// followed by any route-specific interceptors matching the operation name or any expanded root field.
     pub fn get_request_pipeline(&self, operation: Option<&str>) -> RequestInterceptorPipeline {
+        self.get_request_pipeline_for_operation(operation, &[])
+    }
+
+    /// Composes the request pipeline matching both the GraphQL operation name and all expanded root fields,
+    /// preventing bypasses via anonymous or renamed operations.
+    pub fn get_request_pipeline_for_operation(
+        &self,
+        operation: Option<&str>,
+        root_fields: &[String],
+    ) -> RequestInterceptorPipeline {
         let mut pipeline = self.global_request_pipeline.clone();
+        let mut matched_keys = std::collections::HashSet::new();
+
         if let Some(op) = operation {
             if let Some(route_pipe) = self.route_request_pipelines.get(op) {
-                pipeline.extend(route_pipe);
+                if matched_keys.insert(op) {
+                    pipeline.extend(route_pipe);
+                }
+            }
+        }
+        for field in root_fields {
+            if let Some(route_pipe) = self.route_request_pipelines.get(field.as_str()) {
+                if matched_keys.insert(field.as_str()) {
+                    pipeline.extend(route_pipe);
+                }
             }
         }
         pipeline

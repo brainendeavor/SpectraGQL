@@ -170,7 +170,7 @@ impl AuthProvider {
         let alg = header_json
             .get("alg")
             .and_then(|v| v.as_str())
-            .unwrap_or("RS256");
+            .ok_or_else(|| "JWT header missing required 'alg' claim".to_string())?;
         let kid = header_json.get("kid").and_then(|v| v.as_str());
 
         match self {
@@ -194,8 +194,10 @@ impl AuthProvider {
                 let lock = keys.read().unwrap_or_else(|e| e.into_inner());
                 let matched_key = if let Some(k) = kid {
                     lock.get(k)
-                } else {
+                } else if lock.len() == 1 {
                     lock.values().next()
+                } else {
+                    return Err("JWT header missing 'kid' claim for multi-key JWKS".to_string());
                 };
 
                 match matched_key {
@@ -217,10 +219,12 @@ impl AuthProvider {
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
 
-        if let Some(exp) = payload_json.get("exp").and_then(|v| v.as_i64()) {
-            if now > exp.saturating_add(CLOCK_SKEW_SECS) {
-                return Err("JWT token has expired".to_string());
-            }
+        let exp = payload_json
+            .get("exp")
+            .and_then(|v| v.as_i64())
+            .ok_or_else(|| "JWT missing required 'exp' claim".to_string())?;
+        if now > exp.saturating_add(CLOCK_SKEW_SECS) {
+            return Err("JWT token has expired".to_string());
         }
 
         if let Some(nbf) = payload_json.get("nbf").and_then(|v| v.as_i64()) {
@@ -517,9 +521,34 @@ impl RequestInterceptor for RbacRequestInterceptor {
         parts.headers.remove("x-user-roles");
 
         let op_name = ctx.operation_name.as_deref().unwrap_or("");
+        let is_mutation = matches!(ctx.operation_type, Some(GraphQLOperationType::Mutation));
+        let is_subscription = matches!(ctx.operation_type, Some(GraphQLOperationType::Subscription));
+
+        let is_introspection_name = |n: &str| {
+            matches!(n, "IntrospectionQuery" | "__schema" | "__type" | "__typename")
+        };
 
         // 1. Exempt public / unauthenticated operations
-        if self.unauthenticated_ops.contains(op_name) {
+        // Evaluate against all expanded root fields when present so client-chosen operationName
+        // (e.g. `mutation IntrospectionQuery { deleteDatabase }`) can never bypass RBAC.
+        let is_unauthenticated_exempt = if !ctx.root_fields.is_empty() {
+            ctx.root_fields.iter().all(|field| {
+                if is_introspection_name(field) && (is_mutation || is_subscription) {
+                    return false;
+                }
+                self.unauthenticated_ops.contains(field.as_str())
+            })
+        } else if !op_name.is_empty() {
+            if is_introspection_name(op_name) && (is_mutation || is_subscription) {
+                false
+            } else {
+                self.unauthenticated_ops.contains(op_name)
+            }
+        } else {
+            false
+        };
+
+        if is_unauthenticated_exempt {
             return InterceptorVerdict::Pass;
         }
 
@@ -546,7 +575,23 @@ impl RequestInterceptor for RbacRequestInterceptor {
                 let req_app = ctx.metadata.get("app_id").map(|s| s.as_str())
                     .or_else(|| parts.headers.get("x-spectra-app").and_then(|h| h.to_str().ok()));
                 let req_upstream = ctx.metadata.get("target_upstream_pool").map(|s| s.as_str());
-                if let Some(c) = registry.authenticate_with_scope(token, req_app, req_upstream, op_name) {
+                let svc_claims = if !ctx.root_fields.is_empty() {
+                    let mut resolved = None;
+                    let mut all_ok = true;
+                    for field in &ctx.root_fields {
+                        match registry.authenticate_with_scope(token, req_app, req_upstream, field) {
+                            Some(c) => resolved = Some(c),
+                            None => {
+                                all_ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if all_ok { resolved } else { None }
+                } else {
+                    registry.authenticate_with_scope(token, req_app, req_upstream, op_name)
+                };
+                if let Some(c) = svc_claims {
                     claims_opt = Some(c);
                     is_service_token = true;
                 }
@@ -584,31 +629,44 @@ impl RequestInterceptor for RbacRequestInterceptor {
         }
 
         // 4. Select policy mode based on operation type
-        let is_mutation = matches!(ctx.operation_type, Some(GraphQLOperationType::Mutation));
         let policy_mode = if is_mutation {
             self.mutations_default
         } else {
             self.queries_default
         };
 
-        // 5. Evaluate role requirements
-        let required_roles = self.role_permissions.get(op_name);
+        // 5. Evaluate role requirements across all expanded root fields (or operation_name if non-GraphQL)
+        let eval_single_target = |target: &str| -> bool {
+            if let Some(req) = self.role_permissions.get(target) {
+                if let Some(ref c) = claims_opt {
+                    c.roles.iter().any(|r| req.contains(r))
+                } else {
+                    false
+                }
+            } else {
+                match policy_mode {
+                    PolicyMode::PassAll => true,
+                    PolicyMode::AuditOnly => false,
+                    PolicyMode::AllowAuthenticated => claims_opt.is_some(),
+                    PolicyMode::DenyUnlisted => false,
+                }
+            }
+        };
+
         let has_permission = if is_service_token {
             true
-        } else if let Some(req) = required_roles {
-            if let Some(ref c) = claims_opt {
-                c.roles.iter().any(|r| r == "*" || req.contains(r))
-            } else {
-                false
-            }
+        } else if !ctx.root_fields.is_empty() {
+            ctx.root_fields.iter().all(|field| {
+                // Skip individual root fields that are explicitly unauthenticated-exempt (when safe)
+                if self.unauthenticated_ops.contains(field.as_str())
+                    && !(is_introspection_name(field) && (is_mutation || is_subscription))
+                {
+                    return true;
+                }
+                eval_single_target(field.as_str())
+            })
         } else {
-            // Unmapped operation
-            match policy_mode {
-                PolicyMode::PassAll => true,
-                PolicyMode::AuditOnly => false, // Will trigger audit telemetry without blocking
-                PolicyMode::AllowAuthenticated => claims_opt.is_some(),
-                PolicyMode::DenyUnlisted => false,
-            }
+            eval_single_target(op_name)
         };
 
         if has_permission {
