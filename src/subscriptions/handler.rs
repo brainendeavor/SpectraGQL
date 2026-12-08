@@ -17,6 +17,50 @@ impl WebSocketHandler {
         hub: Arc<SubscriptionHub>,
         config: &SpectraSubscriptionsConfig,
     ) -> pingora::Result<bool> {
+        // CSWSH protection: validate Origin header against Host or SPECTRA_WS_ALLOWED_ORIGINS
+        if let Some(origin) = session
+            .req_header()
+            .headers
+            .get(http::header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
+            let allowed_env = std::env::var("SPECTRA_WS_ALLOWED_ORIGINS").ok();
+            let origin_allowed = if let Some(ref csv) = allowed_env {
+                csv.split(',')
+                    .map(|s| s.trim().trim_end_matches('/'))
+                    .any(|a| a == "*" || a.eq_ignore_ascii_case(origin.trim_end_matches('/')))
+            } else {
+                // Default same-host check: extract host from origin URL and compare with Host header
+                let host_hdr = session
+                    .req_header()
+                    .headers
+                    .get(http::header::HOST)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .trim();
+                let origin_host = origin
+                    .strip_prefix("https://")
+                    .or_else(|| origin.strip_prefix("http://"))
+                    .unwrap_or(origin)
+                    .split('/')
+                    .next()
+                    .unwrap_or("");
+                !host_hdr.is_empty() && origin_host.eq_ignore_ascii_case(host_hdr)
+            };
+
+            if !origin_allowed {
+                log::warn!("Rejected WebSocket upgrade from disallowed Origin '{}'", origin);
+                let resp = pingora::http::ResponseHeader::build(403, None)?;
+                let _ = session.write_response_header(Box::new(resp), false).await;
+                let _ = session
+                    .write_response_body(Some(bytes::Bytes::from("Forbidden WebSocket Origin")), true)
+                    .await;
+                return Ok(true);
+            }
+        }
+
         let sec_key = session
             .req_header()
             .headers

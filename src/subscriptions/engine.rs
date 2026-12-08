@@ -165,9 +165,22 @@ impl ConnectionActor {
         ping_interval.tick().await;
 
         let mut initialized = false;
+        let init_deadline = tokio::time::sleep(Duration::from_secs(10));
+        tokio::pin!(init_deadline);
 
         loop {
             tokio::select! {
+                // Enforce graphql-transport-ws CONNECTION_ACK_TIMEOUT (4408) if client stalls before connection_init
+                _ = &mut init_deadline, if !initialized => {
+                    log::debug!("ConnectionActor: client '{}' timed out waiting for connection_init", self.conn_id);
+                    let close_frame = CloseFrame {
+                        code: CloseCode::from(close_codes::CONNECTION_ACK_TIMEOUT),
+                        reason: "Connection initialisation timeout".into(),
+                    };
+                    let _ = ws_sink.send(Message::Close(Some(close_frame))).await;
+                    break;
+                }
+
                 // Outbound server message to client
                 outgoing = client_rx.recv() => {
                     match outgoing {
@@ -241,7 +254,44 @@ impl ConnectionActor {
                         };
 
                         match client_msg {
-                            ClientMessage::ConnectionInit { payload: _ } => {
+                            ClientMessage::ConnectionInit { payload } => {
+                                if initialized {
+                                    let close_frame = CloseFrame {
+                                        code: CloseCode::from(close_codes::TOO_MANY_REQUESTS),
+                                        reason: "Too many initialisation requests".into(),
+                                    };
+                                    let _ = ws_sink.send(Message::Close(Some(close_frame))).await;
+                                    break;
+                                }
+                                // Enforce WS Bearer/token auth when SPECTRA_WS_AUTH_TOKEN is configured
+                                if let Ok(expected_ws_token) = std::env::var("SPECTRA_WS_AUTH_TOKEN") {
+                                    let expected_trimmed = expected_ws_token.trim();
+                                    if !expected_trimmed.is_empty() {
+                                        let provided = payload.as_ref().and_then(|p| {
+                                            p.get("authorization")
+                                                .or_else(|| p.get("Authorization"))
+                                                .or_else(|| p.get("token"))
+                                                .and_then(|v| v.as_str())
+                                                .map(|s| {
+                                                    s.trim()
+                                                        .strip_prefix("Bearer ")
+                                                        .or_else(|| s.trim().strip_prefix("bearer "))
+                                                        .unwrap_or(s.trim())
+                                                })
+                                        });
+                                        let authorized = provided
+                                            .map(|tok| crate::interceptors::request::constant_time_eq(tok.as_bytes(), expected_trimmed.as_bytes()))
+                                            .unwrap_or(false);
+                                        if !authorized {
+                                            let close_frame = CloseFrame {
+                                                code: CloseCode::from(close_codes::UNAUTHORIZED),
+                                                reason: "Unauthorized: invalid or missing connection_init token".into(),
+                                            };
+                                            let _ = ws_sink.send(Message::Close(Some(close_frame))).await;
+                                            break;
+                                        }
+                                    }
+                                }
                                 initialized = true;
                                 let ack = ServerMessage::ConnectionAck { payload: None };
                                 if let Ok(json) = serde_json::to_string(&ack) {
