@@ -6,7 +6,7 @@ resolver = "2"
 
 [package]
 name = "spectragql"
-version = "0.1.0"
+version = "0.4.2"
 edition = "2024"
 description = "The Write-Path Gateway for GraphQL built on Cloudflare Pingora"
 license = "MIT"
