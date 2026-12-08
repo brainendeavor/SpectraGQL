@@ -146,8 +146,6 @@ async function loadEventSink() {
         detectedApp = parts[1];
       }
     }
-    if (!detectedApp && c.name.toLowerCase().includes('coeval')) detectedApp = 'coeval';
-    if (!detectedApp && c.name.toLowerCase().includes('humanbase')) detectedApp = 'humanbase';
 
     const lagPill = c.numPending === 0
       ? '<span class="pill pill-success">0 lag (Up to date)</span>'

@@ -108,8 +108,6 @@ tr:last-child td { border-bottom: none; }
 .pill-warning { background: rgba(210, 153, 34, 0.2); color: var(--warning); border: 1px solid rgba(210, 153, 34, 0.3); }
 .pill-danger { background: rgba(248, 81, 73, 0.2); color: var(--danger); border: 1px solid rgba(248, 81, 73, 0.3); }
 .pill-replay { background: rgba(57, 197, 207, 0.2); color: var(--accent-cyan); border: 1px solid rgba(57, 197, 207, 0.3); }
-.pill-app-coeval { background: rgba(236, 72, 153, 0.2); color: #f472b6; border: 1px solid rgba(236, 72, 153, 0.35); }
-.pill-app-humanbase { background: rgba(99, 102, 241, 0.2); color: #818cf8; border: 1px solid rgba(99, 102, 241, 0.35); }
 .pill-app-default { background: rgba(100, 116, 139, 0.2); color: #94a3b8; border: 1px solid rgba(100, 116, 139, 0.35); }
 .app-select-dropdown { background: #21262d; border: 1px solid var(--border); color: var(--text-bright); padding: 5px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; outline: none; font-weight: 600; }
 .app-select-dropdown:focus { border-color: var(--primary); }
