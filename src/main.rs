@@ -48,7 +48,7 @@ fn main() -> Result<()> {
         .resolve_bind_mode(&spectra_configuration.bind_addr)?;
     log::info!("Admin bind mode: {:?}", admin_bind_mode);
 
-    let composite_service = match build_composite_service(&spectra_configuration) {
+    let mut composite_service = match build_composite_service(&spectra_configuration) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("CRITICAL: build_composite_service failed: {e:?}");
@@ -58,6 +58,32 @@ fn main() -> Result<()> {
 
     if spectra_configuration.dns.enabled {
         composite_service.spawn_dns_refresher();
+    }
+
+    // Wire Admin plane based on config-time resolved AdminBindMode (never via EADDRINUSE)
+    match admin_bind_mode {
+        spectragql::core::config::AdminBindMode::Dedicated(admin_sock) => {
+            if let Some(admin_proxy) = composite_service.take_dedicated_admin_service() {
+                let mut admin_service = http_proxy_service_with_name(
+                    &server.configuration,
+                    admin_proxy,
+                    "SpectraGQL-Admin",
+                );
+                admin_service.add_tcp(&admin_sock.to_string());
+                server.add_service(admin_service);
+                log::info!("SpectraGQL Admin plane listening on dedicated address {}", admin_sock);
+            }
+        }
+        spectragql::core::config::AdminBindMode::Shared(shared_sock) => {
+            log::info!(
+                "SpectraGQL Admin plane sharing data-plane listener on {} (fail-closed token auth active)",
+                shared_sock
+            );
+        }
+        spectragql::core::config::AdminBindMode::Disabled => {
+            composite_service.disable_admin();
+            log::info!("SpectraGQL Admin plane disabled");
+        }
     }
 
     let mut proxy_service =

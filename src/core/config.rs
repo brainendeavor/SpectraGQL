@@ -476,7 +476,7 @@ fn default_admin_enabled() -> bool {
 }
 
 fn default_admin_bind_addr() -> String {
-    "0.0.0.0:8000".to_string()
+    "127.0.0.1:8001".to_string()
 }
 
 fn default_admin_path_prefix() -> String {
@@ -729,7 +729,7 @@ impl SpectraConfig {
             .set_default("subscriptions.keepalive_secs", 25)?
             .set_default("subscriptions.client_buffer_capacity", 256)?
             .set_default("admin.enabled", false)?
-            .set_default("admin.bind_addr", "0.0.0.0:8000")?
+            .set_default("admin.bind_addr", "127.0.0.1:8001")?
             .set_default("admin.path_prefix", "/admin")?
             .set_default("admin.enable_ui", true)?
             .set_default("wasm.strict_aot", true)?

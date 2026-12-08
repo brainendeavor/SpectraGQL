@@ -390,10 +390,24 @@ impl AdminEngine {
                 AdminRoute::AsyncApiUi => self.handle_asyncapi_ui(session).await,
                 AdminRoute::SecuritySummary => self.handle_security_summary(session).await,
                 AdminRoute::SecurityUi => self.handle_security_ui(session).await,
+                AdminRoute::SecurityLockdown => self.handle_security_lockdown(session).await,
             }
         } else {
             self.handle_not_found(session, &path).await
         }
+    }
+
+    async fn handle_security_lockdown(&self, session: &mut Session) -> pingora::Result<bool> {
+        crate::interceptors::request::engage_deployment_lockdown();
+        let (ext, dev) = crate::interceptors::request::deployment_killswitch_status();
+        log::warn!("EMERGENCY LOCKDOWN ENGAGED: external_deploy_enabled={}, dev_upload_enabled={}", ext, dev);
+        let body = serde_json::json!({
+            "status": "locked_down",
+            "external_deploy_enabled": ext,
+            "dev_upload_enabled": dev,
+            "message": "Emergency deployment lockdown engaged across all gateway workers"
+        });
+        self.respond_json(session, 200, &body).await
     }
 
     async fn handle_forbidden(
@@ -534,7 +548,23 @@ impl AdminEngine {
             .unwrap_or(false);
 
         let status_resp = AdminStatusResponse {
+            service: "spectragql".to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
+            capabilities: vec![
+                "routes".to_string(),
+                "schema".to_string(),
+                "subscriptions".to_string(),
+                "idempotency".to_string(),
+                "eventsink".to_string(),
+                "traffic".to_string(),
+                "workers".to_string(),
+                "config".to_string(),
+                "dns".to_string(),
+                "tokens".to_string(),
+                "scheduler".to_string(),
+                "asyncapi".to_string(),
+                "security".to_string(),
+            ],
             uptime_seconds: self.start_time.elapsed().as_secs(),
             sync_enabled: mode_a_enabled,
             sync_dispatch_policy: mode_a_dispatch_policy.clone(),
@@ -1987,6 +2017,56 @@ impl AdminEngine {
     }
 }
 
+/// Dedicated Pingora HTTP service serving ONLY the SpectraGQL Admin plane on `admin.bind_addr`.
+/// Keeps `/admin/*` completely isolated from the data-plane `CompositeServiceProxy`.
+pub struct AdminProxyService {
+    admin: AdminEngine,
+    idempotency: Arc<IdempotencyEngine>,
+    subscriptions: Arc<SubscriptionHub>,
+}
+
+impl AdminProxyService {
+    pub fn new(
+        admin: AdminEngine,
+        idempotency: Arc<IdempotencyEngine>,
+        subscriptions: Arc<SubscriptionHub>,
+    ) -> Self {
+        Self {
+            admin,
+            idempotency,
+            subscriptions,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl pingora::proxy::ProxyHttp for AdminProxyService {
+    type CTX = ();
+
+    fn new_ctx(&self) -> Self::CTX {}
+
+    async fn request_filter(
+        &self,
+        session: &mut Session,
+        _ctx: &mut Self::CTX,
+    ) -> pingora::Result<bool> {
+        self.admin
+            .handle_request(session, &self.idempotency, &self.subscriptions)
+            .await
+    }
+
+    async fn upstream_peer(
+        &self,
+        _session: &mut Session,
+        _ctx: &mut Self::CTX,
+    ) -> pingora::Result<Box<pingora::upstreams::peer::HttpPeer>> {
+        Err(pingora::Error::explain(
+            pingora::ErrorType::ConnectNoRoute,
+            "Dedicated admin listener does not proxy upstream traffic",
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2116,7 +2196,9 @@ mod tests {
     #[test]
     fn test_admin_responses_serialization() {
         let status = AdminStatusResponse {
+            service: "spectragql".to_string(),
             version: "0.1.0".to_string(),
+            capabilities: vec!["routes".to_string()],
             uptime_seconds: 120,
             sync_enabled: true,
             sync_dispatch_policy: "ResponseWithFailure".to_string(),

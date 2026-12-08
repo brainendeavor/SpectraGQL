@@ -665,6 +665,23 @@ impl CompositeServiceProxy {
         self
     }
 
+    /// Detaches the AdminEngine into a standalone `AdminProxyService` for dedicated listener binding,
+    /// leaving `self.admin_engine = None` so the data-plane proxy has zero `/admin/*` routing overhead.
+    pub fn take_dedicated_admin_service(&mut self) -> Option<crate::admin::AdminProxyService> {
+        self.admin_engine.take().map(|admin| {
+            crate::admin::AdminProxyService::new(
+                admin,
+                self.idempotency_engine.clone(),
+                self.subscription_hub.clone(),
+            )
+        })
+    }
+
+    /// Disables the embedded admin engine on the data-plane proxy.
+    pub fn disable_admin(&mut self) {
+        self.admin_engine = None;
+    }
+
     pub fn with_interceptor_manager(
         mut self,
         interceptor_manager: Arc<crate::interceptors::InterceptorManager>,

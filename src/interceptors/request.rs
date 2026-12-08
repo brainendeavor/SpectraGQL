@@ -143,6 +143,28 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     result == 0
 }
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Atomic dual killswitches for remote/dev Fluxcell deployments (AGENTS.md §6).
+/// Instantly killable via `POST /admin/api/v1/security/lockdown` with zero locks on the hot path.
+static EXTERNAL_DEPLOY_ENABLED: AtomicBool = AtomicBool::new(true);
+static DEV_UPLOAD_ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// Engages emergency deployment lockdown, immediately disabling both external CI/CD
+/// and dev upload deployment operations across all gateway workers.
+pub fn engage_deployment_lockdown() {
+    EXTERNAL_DEPLOY_ENABLED.store(false, Ordering::SeqCst);
+    DEV_UPLOAD_ENABLED.store(false, Ordering::SeqCst);
+}
+
+/// Returns the current `(external_deploy_enabled, dev_upload_enabled)` killswitch states.
+pub fn deployment_killswitch_status() -> (bool, bool) {
+    (
+        EXTERNAL_DEPLOY_ENABLED.load(Ordering::Relaxed),
+        DEV_UPLOAD_ENABLED.load(Ordering::Relaxed),
+    )
+}
+
 /// Enforces authentication and token verification on deployment mutation operations.
 #[derive(Debug, Clone)]
 pub struct DeployAuthInterceptor {
@@ -183,6 +205,17 @@ impl RequestInterceptor for DeployAuthInterceptor {
 
         if !is_deploy_op {
             return InterceptorVerdict::Pass;
+        }
+
+        // Atomic dual killswitch check (AGENTS.md §6)
+        if !EXTERNAL_DEPLOY_ENABLED.load(Ordering::Relaxed)
+            || !DEV_UPLOAD_ENABLED.load(Ordering::Relaxed)
+        {
+            return InterceptorVerdict::Reject(InterceptorRejection::new(
+                http::StatusCode::FORBIDDEN,
+                "DEPLOY_LOCKED_DOWN",
+                "Deployment operations are currently locked down via security killswitch",
+            ));
         }
 
         let expected = match &self.deploy_token {

@@ -37,6 +37,7 @@ pub enum AdminRoute {
     AsyncApiUi,
     SecuritySummary,
     SecurityUi,
+    SecurityLockdown,
 }
 
 #[derive(Clone)]
@@ -177,6 +178,8 @@ impl AdminRouter {
             ("/admin/api/schedules/{name}/run", AdminRoute::ScheduleRun),
             ("/admin/api/v1/schedules/{name}/delete", AdminRoute::ScheduleDelete),
             ("/admin/api/schedules/{name}/delete", AdminRoute::ScheduleDelete),
+            ("/admin/api/v1/security/lockdown", AdminRoute::SecurityLockdown),
+            ("/admin/api/security/lockdown", AdminRoute::SecurityLockdown),
         ];
 
         for (pattern, route) in post_routes {

@@ -9,9 +9,17 @@ pub struct SpectraAppSummary {
     pub upstream: String,
 }
 
+fn default_service_name() -> String {
+    "spectragql".to_string()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AdminStatusResponse {
+    #[serde(default = "default_service_name")]
+    pub service: String,
     pub version: String,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
     pub uptime_seconds: u64,
     pub sync_enabled: bool,
     pub sync_dispatch_policy: String,
