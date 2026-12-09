@@ -746,6 +746,83 @@ impl SpectraConfig {
             .set_default("dns.interval_secs", 15)
     }
 
+    /// Applies curated canonical single-underscore `SPECTRA_*` environment variable overrides
+    /// so multi-word `snake_case` fields (`admin.bind_addr`, `config_store.table_name`, etc.)
+    /// never suffer separator ambiguity with `config-rs`.
+    fn apply_canonical_env_overrides(
+        builder: config::ConfigBuilder<config::builder::DefaultState>,
+    ) -> Result<config::ConfigBuilder<config::builder::DefaultState>, ConfigError> {
+        Self::apply_canonical_env_overrides_with(builder, |k| env::var(k).ok())
+    }
+
+    fn apply_canonical_env_overrides_with<F>(
+        mut builder: config::ConfigBuilder<config::builder::DefaultState>,
+        get_env: F,
+    ) -> Result<config::ConfigBuilder<config::builder::DefaultState>, ConfigError>
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let first_non_empty = |keys: &[&str]| -> Option<String> {
+            for k in keys {
+                if let Some(v) = get_env(k) {
+                    let t = v.trim();
+                    if !t.is_empty() {
+                        return Some(t.to_string());
+                    }
+                }
+            }
+            None
+        };
+
+        let string_mappings: &[(&str, &[&str])] = &[
+            ("bind_addr", &["SPECTRA_BIND_ADDR", "SPECTRAGQL_BIND_ADDR"]),
+            ("admin.bind_addr", &["SPECTRA_ADMIN_BIND_ADDR", "SPECTRA_ADMIN__BIND_ADDR", "SPECTRAGQL_ADMIN_BIND_ADDR"]),
+            ("admin.path_prefix", &["SPECTRA_ADMIN_PATH_PREFIX", "SPECTRAGQL_ADMIN_PATH_PREFIX"]),
+            ("dispatch.method", &["SPECTRA_DISPATCH_METHOD", "SPECTRAGQL_DISPATCH_METHOD"]),
+            ("dispatch.addr", &["SPECTRA_DISPATCH_ADDR", "SPECTRAGQL_DISPATCH_ADDR"]),
+            ("upstream.addr", &["SPECTRA_UPSTREAM_ADDR", "SPECTRAGQL_UPSTREAM_ADDR"]),
+            ("config_store.backend", &["SPECTRA_CONFIG_STORE_BACKEND", "SPECTRAGQL_CONFIG_STORE_BACKEND"]),
+            ("config_store.url", &["SPECTRA_CONFIG_STORE_URL", "SPECTRAGQL_CONFIG_STORE_URL"]),
+            ("config_store.path", &["SPECTRA_CONFIG_STORE_PATH", "SPECTRAGQL_CONFIG_STORE_PATH"]),
+            ("config_store.table_name", &["SPECTRA_CONFIG_STORE_TABLE_NAME", "SPECTRAGQL_CONFIG_STORE_TABLE_NAME"]),
+            ("subscriptions.topic_prefix", &["SPECTRA_SUBSCRIPTIONS_TOPIC_PREFIX", "SPECTRAGQL_SUBSCRIPTIONS_TOPIC_PREFIX"]),
+        ];
+        for (target, keys) in string_mappings {
+            if let Some(val) = first_non_empty(keys) {
+                builder = builder.set_override(*target, val)?;
+            }
+        }
+
+        let bool_mappings: &[(&str, &[&str])] = &[
+            ("admin.enabled", &["SPECTRA_ADMIN_ENABLED", "SPECTRAGQL_ADMIN_ENABLED"]),
+            ("admin.enable_ui", &["SPECTRA_ADMIN_ENABLE_UI", "SPECTRAGQL_ADMIN_ENABLE_UI"]),
+            ("dns.enabled", &["SPECTRA_DNS_ENABLED", "SPECTRAGQL_DNS_ENABLED"]),
+            ("subscriptions.enabled", &["SPECTRA_SUBSCRIPTIONS_ENABLED", "SPECTRAGQL_SUBSCRIPTIONS_ENABLED"]),
+            ("idempotency.enabled", &["SPECTRA_IDEMPOTENCY_ENABLED", "SPECTRAGQL_IDEMPOTENCY_ENABLED"]),
+        ];
+        for (target, keys) in bool_mappings {
+            if let Some(val) = first_non_empty(keys) {
+                if let Ok(b) = val.to_ascii_lowercase().parse::<bool>() {
+                    builder = builder.set_override(*target, b)?;
+                }
+            }
+        }
+
+        let u64_mappings: &[(&str, &[&str])] = &[
+            ("dns.interval_secs", &["SPECTRA_DNS_INTERVAL_SECS", "SPECTRAGQL_DNS_INTERVAL_SECS"]),
+            ("idempotency.ttl_secs", &["SPECTRA_IDEMPOTENCY_TTL_SECS", "SPECTRAGQL_IDEMPOTENCY_TTL_SECS"]),
+        ];
+        for (target, keys) in u64_mappings {
+            if let Some(val) = first_non_empty(keys) {
+                if let Ok(n) = val.parse::<i64>() {
+                    builder = builder.set_override(*target, n)?;
+                }
+            }
+        }
+
+        Ok(builder)
+    }
+
     pub fn new() -> Result<Self, ConfigError> {
         let spectra_env = env::var("SPECTRA_ENV")
             .or_else(|_| env::var("SPECTRAGQL_ENV"))
@@ -782,19 +859,7 @@ impl SpectraConfig {
             .add_source(Environment::with_prefix("spectra").separator("_"))
             .add_source(Environment::with_prefix("spectragql").separator("_"));
 
-        let builder = if let Ok(bind) = env::var("SPECTRA_BIND_ADDR").or_else(|_| env::var("SPECTRAGQL_BIND_ADDR")) {
-            builder.set_override("bind_addr", bind)?
-        } else {
-            builder
-        };
-        let builder = if let Ok(admin_bind) = env::var("SPECTRA_ADMIN_BIND_ADDR")
-            .or_else(|_| env::var("SPECTRA_ADMIN__BIND_ADDR"))
-            .or_else(|_| env::var("SPECTRAGQL_ADMIN_BIND_ADDR"))
-        {
-            builder.set_override("admin.bind_addr", admin_bind)?
-        } else {
-            builder
-        };
+        let builder = Self::apply_canonical_env_overrides(builder)?;
 
         let config_builder = builder.build()?;
         config_builder.try_deserialize()
@@ -807,19 +872,7 @@ impl SpectraConfig {
             .add_source(Environment::with_prefix("spectra").separator("_"))
             .add_source(Environment::with_prefix("spectragql").separator("_"));
 
-        let builder = if let Ok(bind) = env::var("SPECTRA_BIND_ADDR").or_else(|_| env::var("SPECTRAGQL_BIND_ADDR")) {
-            builder.set_override("bind_addr", bind)?
-        } else {
-            builder
-        };
-        let builder = if let Ok(admin_bind) = env::var("SPECTRA_ADMIN_BIND_ADDR")
-            .or_else(|_| env::var("SPECTRA_ADMIN__BIND_ADDR"))
-            .or_else(|_| env::var("SPECTRAGQL_ADMIN_BIND_ADDR"))
-        {
-            builder.set_override("admin.bind_addr", admin_bind)?
-        } else {
-            builder
-        };
+        let builder = Self::apply_canonical_env_overrides(builder)?;
 
         let config_builder = builder.build()?;
         config_builder.try_deserialize()
@@ -1566,5 +1619,45 @@ name = "default"
         assert_eq!(pools.get("default").unwrap().len(), 2);
         assert_eq!(targets.get("default").unwrap().len(), 2);
         assert_eq!(pools.get("inventory").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn test_canonical_single_underscore_env_overrides() {
+        let env_map: HashMap<&str, &str> = HashMap::from([
+            ("SPECTRA_BIND_ADDR", "0.0.0.0:8000"),
+            ("SPECTRA_ADMIN_ENABLED", "true"),
+            ("SPECTRA_ADMIN_BIND_ADDR", "0.0.0.0:8000"),
+            ("SPECTRA_ADMIN_ENABLE_UI", "false"),
+            ("SPECTRA_CONFIG_STORE_TABLE_NAME", "custom_cfg_table"),
+            ("SPECTRA_DNS_INTERVAL_SECS", "42"),
+        ]);
+
+        let toml_str = r#"
+bind_addr = "127.0.0.1:9999"
+
+[upstream]
+addr = "127.0.0.1:8080"
+name = "default"
+
+[dispatch]
+method = "nats"
+addr = "127.0.0.1:4222"
+name = "default"
+"#;
+        let builder = SpectraConfig::base_builder()
+            .unwrap()
+            .add_source(File::from_str(toml_str, config::FileFormat::Toml));
+        let builder = SpectraConfig::apply_canonical_env_overrides_with(builder, |k| {
+            env_map.get(k).map(|v| v.to_string())
+        })
+        .unwrap();
+        let cfg: SpectraConfig = builder.build().unwrap().try_deserialize().unwrap();
+
+        assert_eq!(cfg.bind_addr, "0.0.0.0:8000");
+        assert!(cfg.admin.enabled);
+        assert_eq!(cfg.admin.bind_addr, "0.0.0.0:8000");
+        assert!(!cfg.admin.enable_ui);
+        assert_eq!(cfg.config_store.table_name, "custom_cfg_table");
+        assert_eq!(cfg.dns.interval_secs, 42);
     }
 }
