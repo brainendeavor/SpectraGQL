@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+  <a href="#license"><img src="https://img.shields.io/badge/License-MIT%2FApache--2.0-blue.svg" alt="License: MIT OR Apache-2.0" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/rust-2024%20edition-orange.svg" alt="Rust Edition" /></a>
   <a href="https://github.com/cloudflare/pingora"><img src="https://img.shields.io/badge/engine-Cloudflare%20Pingora-black.svg" alt="Pingora" /></a>
   <a href="https://spectragql.dev"><img src="https://img.shields.io/badge/website-spectragql.dev-00F0FF" alt="Website" /></a>
@@ -350,4 +350,9 @@ test result: ok.  9 passed (tests/wasm_interceptor.rs)
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+Dual-licensed under either of:
+
+- [MIT License](LICENSE-MIT)
+- [Apache License, Version 2.0](LICENSE-APACHE)
+
+at your option. Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this project shall be dual-licensed as above, without any additional terms or conditions.
