@@ -188,10 +188,21 @@ impl AdminEngine {
                     | AdminRoute::AuthVerify
             );
             if !is_public_ui_or_status && !self.is_authorized_for_client(session, &client_ip) {
-                let err = serde_json::json!({
-                    "error": "Unauthorized",
-                    "message": "Admin API requires a valid SPECTRA_ADMIN_TOKEN"
-                });
+                let token_configured = std::env::var("SPECTRA_ADMIN_TOKEN")
+                    .ok()
+                    .map(|t| !t.trim().is_empty())
+                    .unwrap_or(false);
+                let err_def = if token_configured {
+                    &crate::core::error_codes::GQL_CFG_0001
+                } else {
+                    &crate::core::error_codes::GQL_CFG_0002
+                };
+                let msg = if token_configured {
+                    "Admin API requires a valid SPECTRA_ADMIN_TOKEN"
+                } else {
+                    "Admin API rejected unauthenticated non-loopback request because SPECTRA_ADMIN_TOKEN is not configured"
+                };
+                let err = err_def.json_body("Unauthorized", msg, None);
                 return self.respond_json(session, 401, &err).await;
             }
 

@@ -173,11 +173,20 @@ impl AdminEngine {
             });
             self.respond_json(session, 200, &body).await
         } else {
+            let err_def = if auth_required {
+                &crate::core::error_codes::GQL_CFG_0001
+            } else {
+                &crate::core::error_codes::GQL_CFG_0002
+            };
             let body = serde_json::json!({
                 "authenticated": false,
                 "auth_required": auth_required,
                 "error": "Unauthorized",
-                "message": "Missing or invalid admin authorization token (set SPECTRA_ADMIN_TOKEN or provide valid Authorization: Bearer <token>)"
+                "error_code": err_def.code,
+                "title": err_def.title,
+                "message": "Missing or invalid admin authorization token (set SPECTRA_ADMIN_TOKEN or provide valid Authorization: Bearer <token>)",
+                "hint": err_def.default_hint,
+                "docs_url": err_def.docs_url()
             });
             self.respond_json(session, 401, &body).await
         }

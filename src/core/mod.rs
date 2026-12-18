@@ -2,6 +2,7 @@ pub mod cidr;
 pub mod clock;
 pub mod config;
 pub mod config_store;
+pub mod error_codes;
 pub mod service_tokens;
 pub mod types;
 
