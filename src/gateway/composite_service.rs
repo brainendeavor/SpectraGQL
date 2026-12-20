@@ -9,7 +9,7 @@ use crate::gateway::upstream_pool::{UpstreamPool, extract_hash_key};
 use crate::gateway::SpectraProxyService;
 use crate::gateway::{
     ExtraServiceParams, PathRouter, ProxyService, REQUEST_ID_HEADER, SpectraProxyCtx,
-    new_proxy_service,
+    TRACEPARENT_HEADER, new_proxy_service, uuid_to_traceparent,
 };
 use crate::idempotency::IdempotencyEngine;
 use crate::protocol::{ResponseBody, RequestDecoder};
@@ -55,6 +55,7 @@ pub struct CompositeServiceProxy {
     pub apps: Arc<Vec<crate::core::SpectraAppConfig>>,
     pub default_app: Option<String>,
     pub telemetry_config: crate::core::config::SpectraTelemetryConfig,
+    pub pg_correlator: Option<Arc<crate::telemetry::PgCorrelator>>,
     pub dynamic_state: Arc<arc_swap::ArcSwap<DynamicGatewayState>>,
 }
 
@@ -128,6 +129,7 @@ impl CompositeServiceProxy {
             apps: Arc::new(vec![]),
             default_app: None,
             telemetry_config: crate::core::config::SpectraTelemetryConfig::default(),
+            pg_correlator: None,
             dynamic_state,
         }
     }
@@ -177,6 +179,14 @@ impl CompositeServiceProxy {
     ) -> Self {
         self.telemetry_config = telemetry;
         self.sync_dynamic_state();
+        self
+    }
+
+    pub fn with_pg_correlator(
+        mut self,
+        pg_correlator: Option<Arc<crate::telemetry::PgCorrelator>>,
+    ) -> Self {
+        self.pg_correlator = pg_correlator;
         self
     }
 
@@ -845,6 +855,10 @@ impl ProxyHttp for CompositeServiceProxy {
         if let Err(e) = req.insert_header("x-spectra-app", &ctx.proxy_context.app_id) {
             log::warn!("Failed to set x-spectra-app: {}", e);
         }
+        let traceparent = uuid_to_traceparent(ctx.proxy_context.request_id);
+        if let Err(e) = req.insert_header(TRACEPARENT_HEADER, &traceparent) {
+            log::warn!("Failed to set traceparent: {}", e);
+        }
 
         // Enable retry buffering and read request body if POST (capped at 10MB to prevent OOM denial of service)
         const MAX_GATEWAY_BODY_BYTES: usize = 10 * 1024 * 1024; // 10MB
@@ -986,6 +1000,17 @@ impl ProxyHttp for CompositeServiceProxy {
                     .await?
                 {
                     return Ok(true);
+                }
+
+                // Tier 1 Zero-Touch Causal Fingerprinting: off-hot-path, non-blocking enqueue to SpectraPG
+                if let (Some(correlator), Some(gql)) = (&self.pg_correlator, request_info.gql.as_ref()) {
+                    correlator.try_enqueue_graphql(
+                        ctx.proxy_context.request_id,
+                        gql.operation_name.as_deref(),
+                        gql.root_fields.first().map(String::as_str),
+                        &ctx.proxy_context.app_id,
+                        gql.json_body(),
+                    );
                 }
 
                 // 4. Check explicit Idempotency-Key AFTER authentication/interceptors,

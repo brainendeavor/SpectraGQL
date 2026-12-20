@@ -29,6 +29,31 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 pub const REQUEST_ID_HEADER: &str = "x-spectra-request-id";
+pub const TRACEPARENT_HEADER: &str = "traceparent";
+
+/// Deterministically derives a W3C Trace Context `traceparent` header
+/// (`00-<32-hex-trace-id>-<16-hex-parent-id>-01`) from SpectraGQL's monotonic UUIDv7 request ID.
+pub fn uuid_to_traceparent(request_id: Uuid) -> String {
+    let bytes = request_id.as_bytes();
+    let mut trace_hex = String::with_capacity(32);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut trace_hex, "{:02x}", b);
+    }
+    // Derive a deterministic, non-zero 8-byte parent-id from the UUIDv7's lower half
+    // (RFC 9562 variant bits ensure bytes[8] is non-zero; guard against all-zero defensively).
+    let mut parent_bytes = [0u8; 8];
+    parent_bytes.copy_from_slice(&bytes[8..16]);
+    if parent_bytes == [0u8; 8] {
+        parent_bytes[7] = 1;
+    }
+    let mut parent_hex = String::with_capacity(16);
+    for b in &parent_bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut parent_hex, "{:02x}", b);
+    }
+    format!("00-{}-{}-01", trace_hex, parent_hex)
+}
 pub type ServiceHandle = usize;
 pub type ExtraServiceParams = HashMap<String, String>;
 
@@ -145,5 +170,23 @@ mod tests {
         assert_eq!(router.get_service_handle("/public/table.js"), Some(1));
         assert_eq!(router.get_service_handle("/api"), Some(1));
         assert_eq!(router.get_service_handle("/api/v1/status"), Some(1));
+    }
+
+    #[test]
+    fn test_uuid_to_traceparent_is_valid_w3c() {
+        let id = Uuid::parse_str("0195a0b1-c2d3-7e4f-8a9b-0c1d2e3f4a5b").unwrap();
+        let tp = uuid_to_traceparent(id);
+        assert_eq!(
+            tp,
+            "00-0195a0b1c2d37e4f8a9b0c1d2e3f4a5b-8a9b0c1d2e3f4a5b-01"
+        );
+        assert_eq!(tp.len(), 55);
+
+        // Nil UUID still produces a non-zero parent-id per W3C spec
+        let nil_tp = uuid_to_traceparent(Uuid::nil());
+        assert_eq!(
+            nil_tp,
+            "00-00000000000000000000000000000000-0000000000000001-01"
+        );
     }
 }

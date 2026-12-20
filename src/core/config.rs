@@ -364,10 +364,111 @@ impl Default for ErrorCaptureConfig {
     }
 }
 
+fn default_pg_corr_channel_capacity() -> usize {
+    1024
+}
+
+fn default_pg_corr_timeout_ms() -> u64 {
+    1500
+}
+
+fn default_pg_corr_min_int_value() -> i64 {
+    1000
+}
+
+/// Optional configuration for Tier 1 Zero-Touch Causal Fingerprinting to SpectraPG.
+///
+/// All credentials (`admin_token`) are redacted in `Debug` output.
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PgCorrelationConfig {
+    /// Base origin + port of SpectraPG Admin API (e.g. `http://127.0.0.1:6433`).
+    #[serde(default)]
+    pub admin_url: Option<String>,
+    /// Optional Bearer token (`SPECTRA_PG_ADMIN_TOKEN`) for authenticated SpectraPG Admin APIs.
+    #[serde(default)]
+    pub admin_token: Option<String>,
+    /// Target database name in SpectraPG (explicit database routing; no implicit default in SpectraPG).
+    #[serde(default)]
+    pub database: Option<String>,
+    /// Optional per-app database overrides (`app_id -> spectrapg_database`).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub app_databases: HashMap<String, String>,
+    /// Bounded non-blocking mpsc channel capacity (default 1024).
+    #[serde(default = "default_pg_corr_channel_capacity")]
+    pub channel_capacity: usize,
+    /// HTTP request timeout in milliseconds for background POSTs (default 1500).
+    #[serde(default = "default_pg_corr_timeout_ms")]
+    pub timeout_ms: u64,
+    /// Minimum absolute integer value treated as a high-entropy scalar ID (default 1000).
+    #[serde(default = "default_pg_corr_min_int_value")]
+    pub min_int_value: i64,
+}
+
+impl Default for PgCorrelationConfig {
+    fn default() -> Self {
+        Self {
+            admin_url: None,
+            admin_token: None,
+            database: None,
+            app_databases: HashMap::new(),
+            channel_capacity: default_pg_corr_channel_capacity(),
+            timeout_ms: default_pg_corr_timeout_ms(),
+            min_int_value: default_pg_corr_min_int_value(),
+        }
+    }
+}
+
+impl PgCorrelationConfig {
+    pub fn is_enabled(&self) -> bool {
+        self.admin_url
+            .as_deref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+    }
+
+    pub fn resolve_database<'a>(&'a self, app_id: &str) -> Option<&'a str> {
+        if !app_id.is_empty() {
+            if let Some(db) = self.app_databases.get(app_id) {
+                let trimmed = db.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed);
+                }
+            }
+        }
+        self.database
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+}
+
+impl std::fmt::Debug for PgCorrelationConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PgCorrelationConfig")
+            .field("admin_url", &self.admin_url)
+            .field(
+                "admin_token",
+                &self
+                    .admin_token
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(|_| "[REDACTED]"),
+            )
+            .field("database", &self.database)
+            .field("app_databases", &self.app_databases)
+            .field("channel_capacity", &self.channel_capacity)
+            .field("timeout_ms", &self.timeout_ms)
+            .field("min_int_value", &self.min_int_value)
+            .finish()
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
 pub struct SpectraTelemetryConfig {
     #[serde(default)]
     pub error_capture: ErrorCaptureConfig,
+    #[serde(default)]
+    pub pg_correlation: PgCorrelationConfig,
 }
 
 fn default_dns_interval_secs() -> u64 {
@@ -762,6 +863,9 @@ impl SpectraConfig {
             ("config_store.path", &["SPECTRA_CONFIG_STORE_PATH", "SPECTRAGQL_CONFIG_STORE_PATH"]),
             ("config_store.table_name", &["SPECTRA_CONFIG_STORE_TABLE_NAME", "SPECTRAGQL_CONFIG_STORE_TABLE_NAME"]),
             ("subscriptions.topic_prefix", &["SPECTRA_SUBSCRIPTIONS_TOPIC_PREFIX", "SPECTRAGQL_SUBSCRIPTIONS_TOPIC_PREFIX"]),
+            ("telemetry.pg_correlation.admin_url", &["SPECTRA_PG_ADMIN_URL", "SPECTRAGQL_PG_ADMIN_URL"]),
+            ("telemetry.pg_correlation.admin_token", &["SPECTRA_PG_ADMIN_TOKEN", "SPECTRAGQL_PG_ADMIN_TOKEN"]),
+            ("telemetry.pg_correlation.database", &["SPECTRA_PG_DATABASE", "SPECTRAGQL_PG_DATABASE"]),
         ];
         for (target, keys) in string_mappings {
             if let Some(val) = first_non_empty(keys) {
@@ -787,6 +891,9 @@ impl SpectraConfig {
         let u64_mappings: &[(&str, &[&str])] = &[
             ("dns.interval_secs", &["SPECTRA_DNS_INTERVAL_SECS", "SPECTRAGQL_DNS_INTERVAL_SECS"]),
             ("idempotency.ttl_secs", &["SPECTRA_IDEMPOTENCY_TTL_SECS", "SPECTRAGQL_IDEMPOTENCY_TTL_SECS"]),
+            ("telemetry.pg_correlation.channel_capacity", &["SPECTRA_PG_CORRELATION_CHANNEL_CAPACITY", "SPECTRAGQL_PG_CORRELATION_CHANNEL_CAPACITY"]),
+            ("telemetry.pg_correlation.timeout_ms", &["SPECTRA_PG_CORRELATION_TIMEOUT_MS", "SPECTRAGQL_PG_CORRELATION_TIMEOUT_MS"]),
+            ("telemetry.pg_correlation.min_int_value", &["SPECTRA_PG_CORRELATION_MIN_INT_VALUE", "SPECTRAGQL_PG_CORRELATION_MIN_INT_VALUE"]),
         ];
         for (target, keys) in u64_mappings {
             if let Some(val) = first_non_empty(keys) {

@@ -189,6 +189,11 @@ pub fn build_composite_service(spectra_configuration: &SpectraConfig) -> Result<
 
     let interceptor_manager = InterceptorManager::from_config_with_tokens(&effective_cfg, service_token_registry)?;
 
+    let pg_correlator = crate::telemetry::PgCorrelator::spawn(
+        effective_cfg.telemetry.pg_correlation.clone(),
+    )
+    .map(Arc::new);
+
     let mut composite_service = CompositeService::new()
         .with_routing_with_targets(
             named_upstreams,
@@ -206,6 +211,7 @@ pub fn build_composite_service(spectra_configuration: &SpectraConfig) -> Result<
         .with_interceptor_manager(Arc::new(interceptor_manager))
         .with_traffic_recorder(traffic_recorder)
         .with_telemetry(effective_cfg.telemetry.clone())
+        .with_pg_correlator(pg_correlator)
         .with_dynamic_state(dynamic_state);
     composite_service.add_service_config(gql_service);
     composite_service.add_service_config(rest_service);

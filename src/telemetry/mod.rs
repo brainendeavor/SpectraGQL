@@ -2,6 +2,7 @@ pub mod event;
 pub mod iggy;
 pub mod kafka;
 pub mod nats;
+pub mod pg_correlator;
 pub mod rabbitmq;
 pub mod redis_streams;
 pub mod resp;
@@ -11,6 +12,7 @@ pub mod topic;
 pub mod webhook;
 
 pub use event::{CompletionEvent, EventStatus, OperationOutcome, TerminalEvent};
+pub use pg_correlator::{PgCorrelateOp, PgCorrelator, extract_high_entropy_scalars};
 pub use sink::{EventEncoder, EventSink, JsonEventEncoder};
 pub use topic::TopicResolver;
 
