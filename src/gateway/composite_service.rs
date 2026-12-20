@@ -461,6 +461,119 @@ impl CompositeServiceProxy {
 
 }
 
+/// Returns true if the request path targets a GraphQL endpoint.
+#[inline]
+pub(crate) fn is_graphql_path(path: &str) -> bool {
+    path.starts_with("/gql") || path.starts_with("/graphql")
+}
+
+/// Returns true if a proxied request path should be recorded into `TrafficRecorder`.
+/// Excludes internal control-plane, health probe, metrics, and favicon noise paths.
+#[inline]
+pub(crate) fn should_record_traffic_path(path: &str, admin_prefix: Option<&str>) -> bool {
+    if HealthFilter::is_health_probe(path)
+        || path == "/readyz"
+        || path == "/metrics"
+        || FaviconFilter::is_favicon_request(path)
+    {
+        return false;
+    }
+
+    let prefix = admin_prefix.unwrap_or("/admin").trim_end_matches('/');
+    if !prefix.is_empty()
+        && (path == prefix
+            || (path.starts_with(prefix) && path.as_bytes().get(prefix.len()) == Some(&b'/')))
+    {
+        return false;
+    }
+
+    true
+}
+
+/// Builds `TrafficEventDetails` for a completed proxied request (GraphQL or REST),
+/// returning `None` for excluded internal/control-plane paths.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_logging_traffic_details(
+    method: &str,
+    path: &str,
+    uri_str: &str,
+    has_query: bool,
+    status_code: u16,
+    target_str: String,
+    proxy_ctx: &SpectraProxyCtx,
+    err_msg: Option<String>,
+    admin_prefix: Option<&str>,
+) -> Option<TrafficEventDetails> {
+    if !should_record_traffic_path(path, admin_prefix) {
+        return None;
+    }
+
+    if is_graphql_path(path) {
+        let op_type = proxy_ctx
+            .request_info
+            .as_ref()
+            .and_then(|r| r.gql.as_ref())
+            .map(|g| g.operation_type.to_string())
+            .unwrap_or_else(|| "Query".to_string());
+
+        let op_name = proxy_ctx.active_operation.clone().or_else(|| {
+            proxy_ctx
+                .request_info
+                .as_ref()
+                .and_then(|r| r.gql.as_ref())
+                .and_then(|g| g.operation_name.clone())
+        });
+
+        let (query_preview, variables_preview) = if proxy_ctx.query_preview.is_some() {
+            (
+                proxy_ctx.query_preview.clone(),
+                proxy_ctx.variables_preview.clone(),
+            )
+        } else {
+            let qp = proxy_ctx.request_info.as_ref().and_then(|r| {
+                if !r.http.uri.query().unwrap_or("").is_empty() {
+                    Some(r.http.uri.to_string())
+                } else {
+                    None
+                }
+            });
+            (qp, None)
+        };
+
+        Some(TrafficEventDetails {
+            operation_name: op_name,
+            operation_type: op_type,
+            mode: "Sync (Proxy)".to_string(),
+            status_code,
+            receipt_status: None,
+            target: target_str,
+            query_preview,
+            variables_preview,
+            error_preview: err_msg.or_else(|| proxy_ctx.error_preview.clone()),
+            ..Default::default()
+        })
+    } else {
+        let query_preview = if has_query {
+            Some(uri_str.to_string())
+        } else {
+            None
+        };
+
+        Some(TrafficEventDetails {
+            operation_name: Some(format!("{} {}", method, path)),
+            operation_type: "REST".to_string(),
+            mode: "REST (Proxy)".to_string(),
+            status_code,
+            receipt_status: None,
+            target: target_str,
+            query_preview,
+            variables_preview: None,
+            error_preview: err_msg.or_else(|| proxy_ctx.error_preview.clone()),
+            ..Default::default()
+        })
+    }
+}
+
 /// Parameters for recording a structured gateway traffic event.
 #[derive(Default)]
 pub struct TrafficEventDetails {
@@ -1325,34 +1438,20 @@ impl ProxyHttp for CompositeServiceProxy {
         };
 
         if !ctx.proxy_context.is_mode_b_terminated && !ctx.proxy_context.is_replay {
-            let path = session.req_header().uri.path();
-            if path.starts_with("/gql") || path.starts_with("/graphql") {
+            let req_header = session.req_header();
+            let path = req_header.uri.path();
+            let admin_prefix = self
+                .admin_engine
+                .as_ref()
+                .map(|a| a.config.path_prefix.as_str());
+
+            if should_record_traffic_path(path, admin_prefix) {
                 let status_code = ctx
                     .proxy_context
                     .response_parts
                     .as_ref()
                     .map(|p| p.status.as_u16())
                     .unwrap_or(if e.is_some() { 502 } else { 200 });
-
-                let op_type = ctx
-                    .proxy_context
-                    .request_info
-                    .as_ref()
-                    .and_then(|r| r.gql.as_ref())
-                    .map(|g| g.operation_type.to_string())
-                    .unwrap_or_else(|| "Query".to_string());
-
-                let op_name = ctx
-                    .proxy_context
-                    .active_operation
-                    .clone()
-                    .or_else(|| {
-                        ctx.proxy_context
-                            .request_info
-                            .as_ref()
-                            .and_then(|r| r.gql.as_ref())
-                            .and_then(|g| g.operation_name.clone())
-                    });
 
                 let target_str = if let Some(t) = ctx.proxy_context.target_upstream_addr {
                     format!("Upstream: {}", t)
@@ -1362,41 +1461,28 @@ impl ProxyHttp for CompositeServiceProxy {
                     "Upstream".to_string()
                 };
 
-                let (query_preview, variables_preview) = if ctx.proxy_context.query_preview.is_some() {
-                    (
-                        ctx.proxy_context.query_preview.clone(),
-                        ctx.proxy_context.variables_preview.clone(),
-                    )
-                } else {
-                    let qp = ctx.proxy_context.request_info.as_ref().and_then(|r| {
-                        if !r.http.uri.query().unwrap_or("").is_empty() {
-                            Some(r.http.uri.to_string())
-                        } else {
-                            None
-                        }
-                    });
-                    (qp, None)
-                };
-
-                if let Some(err) = e {
-                    ctx.proxy_context.error_preview = Some(err.to_string());
+                let err_msg = e.map(|err| err.to_string());
+                if let Some(ref msg) = err_msg {
+                    ctx.proxy_context.error_preview = Some(msg.clone());
                 }
 
-                self.record_traffic_event(
-                    session,
-                    ctx,
-                    TrafficEventDetails {
-                        operation_name: op_name,
-                        operation_type: op_type,
-                        mode: "Sync (Proxy)".to_string(),
-                        status_code,
-                        receipt_status: None,
-                        target: target_str,
-                        query_preview,
-                        variables_preview,
-                        ..Default::default()
-                    },
-                );
+                let method = req_header.method.as_str();
+                let uri_str = req_header.uri.to_string();
+                let has_query = !req_header.uri.query().unwrap_or("").is_empty();
+
+                if let Some(details) = build_logging_traffic_details(
+                    method,
+                    path,
+                    &uri_str,
+                    has_query,
+                    status_code,
+                    target_str,
+                    &ctx.proxy_context,
+                    err_msg,
+                    admin_prefix,
+                ) {
+                    self.record_traffic_event(session, ctx, details);
+                }
             }
         }
 
@@ -1678,6 +1764,142 @@ name = "default"
         assert_eq!(rescan.total_upstreams, 3);
         assert_eq!(rescan.changed_count, 0);
         assert!(rescan.duration_ms >= 0.0);
+    }
+
+    #[test]
+    fn test_should_record_traffic_path_filters_control_plane_and_allows_rest_and_graphql() {
+        // Excluded internal / control-plane noise paths
+        assert!(!should_record_traffic_path("/admin", None));
+        assert!(!should_record_traffic_path("/admin/api/v1/traffic", None));
+        assert!(!should_record_traffic_path("/healthz", None));
+        assert!(!should_record_traffic_path("/livez", None));
+        assert!(!should_record_traffic_path("/readyz", None));
+        assert!(!should_record_traffic_path("/metrics", None));
+        assert!(!should_record_traffic_path("/favicon.ico", None));
+        assert!(!should_record_traffic_path("/favicon.svg", None));
+
+        // Custom admin path prefix
+        assert!(!should_record_traffic_path("/control", Some("/control")));
+        assert!(!should_record_traffic_path("/control/api/v1/status", Some("/control")));
+        assert!(should_record_traffic_path("/controller", Some("/control")));
+        assert!(should_record_traffic_path("/admin", Some("/control")));
+
+        // Prefix boundary: /administrator must not be treated as /admin
+        assert!(should_record_traffic_path("/administrator", None));
+
+        // Allowed GraphQL and REST pass-through paths
+        assert!(should_record_traffic_path("/graphql", None));
+        assert!(should_record_traffic_path("/gql", None));
+        assert!(should_record_traffic_path("/", None));
+        assert!(should_record_traffic_path("/api/v1/items", None));
+        assert!(should_record_traffic_path("/authn/login", None));
+    }
+
+    #[test]
+    fn test_build_logging_traffic_details_graphql_vs_rest_vs_excluded() {
+        let proxy = CompositeServiceProxy::new();
+
+        // 1. Excluded control-plane paths return None
+        let ctx_excluded = proxy.new_ctx();
+        assert!(build_logging_traffic_details(
+            "GET",
+            "/admin/api/v1/traffic",
+            "/admin/api/v1/traffic",
+            false,
+            200,
+            "Upstream: 127.0.0.1:4000".to_string(),
+            &ctx_excluded.proxy_context,
+            None,
+            Some("/admin"),
+        )
+        .is_none());
+        assert!(build_logging_traffic_details(
+            "GET",
+            "/healthz",
+            "/healthz",
+            false,
+            200,
+            "Upstream: 127.0.0.1:4000".to_string(),
+            &ctx_excluded.proxy_context,
+            None,
+            Some("/admin"),
+        )
+        .is_none());
+
+        // 2. GraphQL path preserves GraphQL operation metadata and Sync (Proxy) mode
+        let mut ctx_gql = proxy.new_ctx();
+        ctx_gql.proxy_context.active_operation = Some("getUsers".to_string());
+        ctx_gql.proxy_context.query_preview = Some("query getUsers { users { id } }".to_string());
+        ctx_gql.proxy_context.variables_preview = Some("{\"limit\":10}".to_string());
+
+        let gql_details = build_logging_traffic_details(
+            "POST",
+            "/graphql",
+            "/graphql",
+            false,
+            200,
+            "Upstream: 127.0.0.1:4000".to_string(),
+            &ctx_gql.proxy_context,
+            None,
+            Some("/admin"),
+        )
+        .expect("GraphQL path should produce TrafficEventDetails");
+        assert_eq!(gql_details.operation_name.as_deref(), Some("getUsers"));
+        assert_eq!(gql_details.operation_type, "Query");
+        assert_eq!(gql_details.mode, "Sync (Proxy)");
+        assert_eq!(gql_details.status_code, 200);
+        assert_eq!(
+            gql_details.query_preview.as_deref(),
+            Some("query getUsers { users { id } }")
+        );
+        assert_eq!(gql_details.variables_preview.as_deref(), Some("{\"limit\":10}"));
+
+        // 3. REST pass-through path records REST metadata, query preview when query string present, and error preview
+        let ctx_rest = proxy.new_ctx();
+        let rest_details = build_logging_traffic_details(
+            "GET",
+            "/api/items",
+            "/api/items?page=2&limit=20",
+            true,
+            200,
+            "Upstream: 127.0.0.1:8080".to_string(),
+            &ctx_rest.proxy_context,
+            None,
+            Some("/admin"),
+        )
+        .expect("REST path should produce TrafficEventDetails");
+        assert_eq!(rest_details.operation_name.as_deref(), Some("GET /api/items"));
+        assert_eq!(rest_details.operation_type, "REST");
+        assert_eq!(rest_details.mode, "REST (Proxy)");
+        assert_eq!(rest_details.status_code, 200);
+        assert_eq!(
+            rest_details.query_preview.as_deref(),
+            Some("/api/items?page=2&limit=20")
+        );
+        assert!(rest_details.error_preview.is_none());
+
+        // 4. REST root path without query string and with upstream error
+        let rest_err = build_logging_traffic_details(
+            "POST",
+            "/authn/login",
+            "/authn/login",
+            false,
+            502,
+            "Upstream: 127.0.0.1:8081".to_string(),
+            &ctx_rest.proxy_context,
+            Some("upstream connection refused".to_string()),
+            Some("/admin"),
+        )
+        .expect("REST error path should produce TrafficEventDetails");
+        assert_eq!(rest_err.operation_name.as_deref(), Some("POST /authn/login"));
+        assert_eq!(rest_err.operation_type, "REST");
+        assert_eq!(rest_err.mode, "REST (Proxy)");
+        assert_eq!(rest_err.status_code, 502);
+        assert!(rest_err.query_preview.is_none());
+        assert_eq!(
+            rest_err.error_preview.as_deref(),
+            Some("upstream connection refused")
+        );
     }
 }
 

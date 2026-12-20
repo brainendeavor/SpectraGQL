@@ -74,6 +74,16 @@ pub struct TrafficRecorder {
     recorded_count: Arc<AtomicU64>,
 }
 
+#[inline]
+fn is_async_mode(mode: &str) -> bool {
+    mode.contains("Async") || mode.contains("Mode B")
+}
+
+#[inline]
+fn is_sync_mode(mode: &str) -> bool {
+    mode.contains("Sync") || mode.contains("Mode A") || mode.contains("REST")
+}
+
 impl TrafficRecorder {
     pub fn new(max_entries: usize) -> Self {
         Self {
@@ -92,9 +102,9 @@ impl TrafficRecorder {
     /// Uses non-blocking atomics and try_write to guarantee zero contention on the hot path.
     pub fn record(&self, record: TrafficRecord) {
         self.total_requests.fetch_add(1, Ordering::Relaxed);
-        if record.mode.contains("Async") || record.mode.contains("Mode B") {
+        if is_async_mode(&record.mode) {
             self.mode_b_requests.fetch_add(1, Ordering::Relaxed);
-        } else if record.mode.contains("Sync") || record.mode.contains("Mode A") {
+        } else if is_sync_mode(&record.mode) {
             self.mode_a_requests.fetch_add(1, Ordering::Relaxed);
         }
 
@@ -146,9 +156,16 @@ impl TrafficRecorder {
             if !app.is_empty() && app != "all" {
                 let app_records: Vec<&TrafficRecord> = records.iter().filter(|r| r.app_id.eq_ignore_ascii_case(app)).collect();
                 let tot = app_records.len() as u64;
-                let mb = app_records.iter().filter(|r| r.mode.contains("Async") || r.mode.contains("Mode B")).count() as u64;
-                let ma = app_records.iter().filter(|r| r.mode.contains("Sync") || r.mode.contains("Mode A")).count() as u64;
-                let errs = app_records.iter().filter(|r| r.status_code >= 400 || r.receipt_status.as_deref() == Some("DISPATCH_FAILED")).count() as u64;
+                let mb = app_records.iter().filter(|r| is_async_mode(&r.mode)).count() as u64;
+                let ma = app_records.iter().filter(|r| is_sync_mode(&r.mode)).count() as u64;
+                let errs = app_records
+                    .iter()
+                    .filter(|r| {
+                        r.status_code >= 400
+                            || r.receipt_status.as_deref() == Some("DISPATCH_FAILED")
+                            || r.error_preview.is_some()
+                    })
+                    .count() as u64;
                 let lat = if tot > 0 {
                     let sum: f64 = app_records.iter().map(|r| r.latency_ms).sum();
                     sum / tot as f64
@@ -226,4 +243,59 @@ pub fn now_epoch_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_record(id: &str, app_id: &str, mode: &str, op_type: &str, status_code: u16) -> TrafficRecord {
+        TrafficRecord {
+            id: id.to_string(),
+            hlc: "0-0".to_string(),
+            timestamp_epoch_ms: 1_700_000_000_000,
+            timestamp_formatted: "00:00:00.000".to_string(),
+            client_ip: "127.0.0.1".to_string(),
+            method: "GET".to_string(),
+            path: "/api/test".to_string(),
+            app_id: app_id.to_string(),
+            operation_name: Some("GET /api/test".to_string()),
+            operation_type: op_type.to_string(),
+            mode: mode.to_string(),
+            status_code,
+            receipt_status: None,
+            latency_ms: 4.5,
+            target: "Upstream: 127.0.0.1:8080".to_string(),
+            query_preview: None,
+            variables_preview: None,
+            audit_tag: None,
+            audit_rule: None,
+            response_preview: None,
+            error_preview: None,
+        }
+    }
+
+    #[test]
+    fn test_traffic_recorder_counts_rest_proxy_under_sync_and_total() {
+        let recorder = TrafficRecorder::new(50);
+        recorder.record(sample_record("1", "app-a", "REST (Proxy)", "REST", 200));
+        recorder.record(sample_record("2", "app-a", "Sync (Proxy)", "Query", 200));
+        recorder.record(sample_record("3", "app-b", "Async (Receipt)", "Mutation", 200));
+        recorder.record(sample_record("4", "app-a", "REST (Proxy)", "REST", 502));
+
+        let all = recorder.get_response(50);
+        assert_eq!(all.stats.total_requests, 4);
+        assert_eq!(all.stats.sync_requests, 3);
+        assert_eq!(all.stats.mode_a_requests, 3);
+        assert_eq!(all.stats.async_requests, 1);
+        assert_eq!(all.stats.error_requests, 1);
+        assert_eq!(all.records.len(), 4);
+
+        let filtered = recorder.get_response_with_filter(50, Some("app-a"));
+        assert_eq!(filtered.stats.total_requests, 3);
+        assert_eq!(filtered.stats.sync_requests, 3);
+        assert_eq!(filtered.stats.async_requests, 0);
+        assert_eq!(filtered.stats.error_requests, 1);
+        assert_eq!(filtered.records.len(), 3);
+    }
 }

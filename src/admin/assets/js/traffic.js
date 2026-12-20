@@ -233,7 +233,9 @@ function renderTrafficTable() {
   } else if (currentFilter === 'async' || currentFilter === 'mode-b') {
     filtered = filtered.filter(r => r.mode.includes('Async') || r.mode.includes('Mode B'));
   } else if (currentFilter === 'sync' || currentFilter === 'mode-a') {
-    filtered = filtered.filter(r => r.mode.includes('Sync') || r.mode.includes('Mode A'));
+    filtered = filtered.filter(r => r.mode.includes('Sync') || r.mode.includes('Mode A') || r.mode.includes('REST'));
+  } else if (currentFilter === 'rest') {
+    filtered = filtered.filter(r => r.operationType === 'REST' || r.mode.includes('REST'));
   } else if (currentFilter === 'errors') {
     filtered = filtered.filter(r => r.statusCode >= 400 || (r.receiptStatus && r.receiptStatus.includes('FAIL')));
   } else if (currentFilter === 'audited') {
@@ -248,13 +250,15 @@ function renderTrafficTable() {
   let html = '';
   for (const r of filtered) {
     let modePillClass = 'pill-mode-b';
-    if (r.mode.includes('Sync') || r.mode.includes('Mode A')) modePillClass = 'pill-query';
+    if (r.mode.includes('Sync') || r.mode.includes('Mode A') || r.mode.includes('REST')) modePillClass = 'pill-query';
     else if (r.mode.includes('Replay')) modePillClass = 'pill-replay';
     else if (r.mode.includes('Reject')) modePillClass = 'pill-danger';
 
     const statusPill = r.statusCode < 300
       ? `<span class="pill pill-success">${r.statusCode} OK</span>`
-      : `<span class="pill pill-danger">${r.statusCode}</span>`;
+      : r.statusCode < 400
+        ? `<span class="pill pill-monolith">${r.statusCode}</span>`
+        : `<span class="pill pill-danger">${r.statusCode}</span>`;
 
     const isExpanded = expandedRowId === r.id;
     const appVal = r.appId || r.app_id || 'default';
@@ -263,16 +267,18 @@ function renderTrafficTable() {
     const auditBadge = auditTag
       ? `<span class="pill pill-warning" style="margin-left: 6px; font-size: 11px;" title="CEL Audit Rule: ${escapeHtml(auditRule || '')}">🏷️ ${escapeHtml(auditTag)}</span>`
       : '';
+    const opNameHtml = r.operationName ? escapeHtml(r.operationName) : '<em>anonymous</em>';
+    const isRestRecord = r.operationType === 'REST' || r.mode.includes('REST');
 
     html += `
       <tr class="traffic-row" onclick="toggleRowDetails('${r.id}')">
         <td><code style="color: var(--text-muted);">${r.timestampFormatted}</code></td>
         <td>${getAppBadge(appVal)}</td>
-        <td><strong>${r.method}</strong></td>
-        <td><strong>${r.operationName || '<em>anonymous</em>'}</strong>${auditBadge}</td>
-        <td><span class="pill pill-monolith">${r.operationType}</span></td>
-        <td><span class="pill ${modePillClass}">${r.mode}</span></td>
-        <td><code style="font-size: 11px;">${r.target}</code></td>
+        <td><strong>${escapeHtml(r.method)}</strong></td>
+        <td><strong>${opNameHtml}</strong>${auditBadge}</td>
+        <td><span class="pill pill-monolith">${escapeHtml(r.operationType)}</span></td>
+        <td><span class="pill ${modePillClass}">${escapeHtml(r.mode)}</span></td>
+        <td><code style="font-size: 11px;">${escapeHtml(r.target)}</code></td>
         <td>${statusPill}</td>
         <td><code>${r.latencyMs.toFixed(2)}ms</code></td>
       </tr>
@@ -314,8 +320,8 @@ function renderTrafficTable() {
             ${r.queryPreview ? `
               <div style="margin-top: 8px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                  <span class="meta-key">GraphQL Query:</span>
-                  <button class="btn btn-sm" onclick="copyDrawerCode(this)" title="Copy GraphQL Query">Copy</button>
+                  <span class="meta-key">${isRestRecord ? 'Request URI:' : 'GraphQL Query:'}</span>
+                  <button class="btn btn-sm" onclick="copyDrawerCode(this)" title="${isRestRecord ? 'Copy Request URI' : 'Copy GraphQL Query'}">Copy</button>
                 </div>
                 <div class="code-box" style="white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.5; color: #cbd5e1; background: #0b1329; border: 1px solid #1e293b; padding: 10px; border-radius: 6px;">${escapeHtml(r.queryPreview)}</div>
               </div>
