@@ -93,10 +93,20 @@ fn main() -> Result<()> {
     proxy_service.add_tcp(spectra_configuration.bind_addr.as_str());
     server.add_service(proxy_service);
 
+    let default_target = spectra_configuration
+        .gql_upstream()
+        .and_then(|u| {
+            u.all_target_addresses()
+                .into_iter()
+                .next()
+                .or_else(|| (!u.addr.is_empty()).then(|| u.addr.clone()))
+        })
+        .unwrap_or_else(|| "app/named upstreams (no default fallback)".to_string());
+
     log::info!(
-        "SpectraGQL Proxy starting on {}, forwarding to {}",
+        "SpectraGQL Proxy starting on {}, default upstream: {}",
         spectra_configuration.bind_addr,
-        &spectra_configuration.upstream.addr
+        default_target
     );
     server.run_forever();
 }

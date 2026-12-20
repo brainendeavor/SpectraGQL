@@ -244,8 +244,9 @@ replica_spread = 2
 method = "NATS"
 "#;
     let cfg = SpectraConfig::from_toml_str(toml).unwrap();
-    assert_eq!(cfg.upstream.algorithm, LoadBalancingAlgorithm::RoundRobin);
-    assert_eq!(cfg.upstream.all_target_addresses().len(), 2);
+    let up = cfg.upstream.as_ref().unwrap();
+    assert_eq!(up.algorithm, LoadBalancingAlgorithm::RoundRobin);
+    assert_eq!(up.all_target_addresses().len(), 2);
 
     let inv = cfg.upstreams.get("inventory").unwrap();
     assert_eq!(inv.algorithm, LoadBalancingAlgorithm::Consistent);
