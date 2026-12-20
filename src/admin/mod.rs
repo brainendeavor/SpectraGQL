@@ -5,7 +5,6 @@ pub mod eventsink;
 pub mod handlers;
 pub mod registry;
 pub mod router;
-pub mod scheduler;
 pub mod schema_inspector;
 pub mod traffic;
 pub mod ui;
@@ -14,9 +13,8 @@ pub use auth::{extract_client_ip, is_ip_allowed};
 pub use eventsink::{ConsumerMetrics, EventSinkInspector, EventSinkResponse, StreamMetrics};
 pub use registry::{WorkerLogEntry, WorkerLogsResponse, WorkerRegistry, WorkerSummary, WorkerTelemetryReport};
 pub use router::{AdminRoute, AdminRouter};
-pub use scheduler::SchedulerClient;
 pub use traffic::{TrafficRecord, TrafficRecorder, TrafficResponse, TrafficStats, format_timestamp, now_epoch_ms};
-pub use ui::{ADMIN_HTML, ASYNCAPI_HTML, FAVICON_SVG, SECURITY_HTML};
+pub use ui::FAVICON_SVG;
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -27,7 +25,8 @@ use pingora::http::ResponseHeader;
 use pingora::proxy::Session;
 
 use crate::admin::api::{
-    AdminNamedUpstream, AdminRouteEntry, AdminRoutesResponse, AdminStatusResponse,
+    AdminAppRouteEntry, AdminNamedUpstream, AdminRouteEntry, AdminRoutesResponse,
+    AdminStatusResponse,
 };
 use crate::admin::asyncapi::AsyncApiGenerator;
 use crate::admin::schema_inspector::SchemaInspector;
@@ -41,8 +40,8 @@ pub struct AdminEngine {
     pub compiled_allowlist: crate::core::cidr::CidrAllowlist,
     pub start_time: Instant,
     pub schema_inspector: SchemaInspector,
-    pub default_upstream_addr: String,
-    pub default_upstream_name: String,
+    pub default_upstream_addr: Option<String>,
+    pub default_upstream_name: Option<String>,
     pub named_upstreams: Arc<HashMap<String, std::net::SocketAddr>>,
     pub routes: Arc<HashMap<String, SpectraRouteConfig>>,
     pub broker_method: String,
@@ -58,8 +57,8 @@ pub struct AdminEngine {
     pub dynamic_state: Option<Arc<arc_swap::ArcSwap<crate::gateway::DynamicGatewayState>>>,
     pub config_store: Option<Arc<dyn crate::core::ConfigStore>>,
     pub service_tokens: Option<Arc<crate::core::service_tokens::ServiceTokenRegistry>>,
-    pub scheduler: Option<Arc<scheduler::SchedulerClient>>,
     pub asyncapi_generator: Arc<AsyncApiGenerator>,
+    console_http_client: reqwest::Client,
 }
 
 impl AdminEngine {
@@ -72,8 +71,16 @@ impl AdminEngine {
         worker_registry: Arc<WorkerRegistry>,
     ) -> Self {
         let schema_inspector = SchemaInspector::new();
-        let default_upstream_addr = spectra_cfg.gql_upstream().addr.clone();
-        let default_upstream_name = spectra_cfg.gql_upstream().name.clone();
+        let default_upstream_addr = spectra_cfg
+            .gql_upstream()
+            .and_then(|u| u.all_target_addresses().into_iter().next().or_else(|| (!u.addr.is_empty()).then(|| u.addr.clone())));
+        let default_upstream_name = spectra_cfg.gql_upstream().map(|u| {
+            if u.name.is_empty() {
+                "default".to_string()
+            } else {
+                u.name.clone()
+            }
+        });
         let broker_method = spectra_cfg.gql_dispatch().method.clone();
         let broker_addr = spectra_cfg.gql_dispatch().addr.clone();
         let eventsink_inspector = EventSinkInspector::new(&broker_method, &broker_addr);
@@ -113,8 +120,12 @@ impl AdminEngine {
             dynamic_state: None,
             config_store: None,
             service_tokens: None,
-            scheduler: None,
             asyncapi_generator,
+            console_http_client: reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(15))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new()),
         }
     }
 
@@ -139,14 +150,6 @@ impl AdminEngine {
         service_tokens: Arc<crate::core::service_tokens::ServiceTokenRegistry>,
     ) -> Self {
         self.service_tokens = Some(service_tokens);
-        self
-    }
-
-    pub fn with_scheduler(
-        mut self,
-        scheduler: Option<Arc<scheduler::SchedulerClient>>,
-    ) -> Self {
-        self.scheduler = scheduler;
         self
     }
 
@@ -175,6 +178,18 @@ impl AdminEngine {
         let path = session.req_header().uri.path().to_string();
         let method = session.req_header().method.clone();
 
+        // When a SpectraConsole sidecar is configured via `[admin] console_upstream`,
+        // proxy all non-API `/admin/*` UI/asset/BFF requests directly to it while keeping
+        // `/admin/api/*` served locally by SpectraGQL.
+        if !self.router.is_api_path(&path) {
+            if let Some(ref console_base) = self.config.console_upstream {
+                let trimmed = console_base.trim().trim_end_matches('/');
+                if !trimmed.is_empty() {
+                    return self.proxy_to_console_sidecar(session, trimmed).await;
+                }
+            }
+        }
+
         if let Some((route, params)) = self.router.match_route(&method, &path) {
             // Central fail-closed auth gate for all Admin API endpoints (reads and writes).
             // Static UI shells and Status (which reports `auth_required` to the UI) remain reachable.
@@ -182,8 +197,6 @@ impl AdminEngine {
                 route,
                 AdminRoute::Dashboard
                     | AdminRoute::Favicon
-                    | AdminRoute::AsyncApiUi
-                    | AdminRoute::SecurityUi
                     | AdminRoute::Status
                     | AdminRoute::AuthVerify
             );
@@ -245,21 +258,8 @@ impl AdminEngine {
                     let token_id = params.get("id").map(|s| s.as_str()).unwrap_or("");
                     self.handle_token_delete(session, token_id).await
                 }
-                AdminRoute::SchedulerStatus => self.handle_scheduler_status(session).await,
-                AdminRoute::SchedulesList => self.handle_schedules_list(session).await,
-                AdminRoute::ScheduleCreate => self.handle_schedule_create(session).await,
-                AdminRoute::ScheduleRun => {
-                    let job_name = params.get("name").map(|s| s.as_str()).unwrap_or("");
-                    self.handle_schedule_run(session, job_name).await
-                }
-                AdminRoute::ScheduleDelete => {
-                    let job_name = params.get("name").map(|s| s.as_str()).unwrap_or("");
-                    self.handle_schedule_delete(session, job_name).await
-                }
                 AdminRoute::AsyncApi => self.handle_asyncapi(session).await,
-                AdminRoute::AsyncApiUi => self.handle_asyncapi_ui(session).await,
                 AdminRoute::SecuritySummary => self.handle_security_summary(session).await,
-                AdminRoute::SecurityUi => self.handle_security_ui(session).await,
                 AdminRoute::SecurityLockdown => self.handle_security_lockdown(session).await,
             }
         } else {
@@ -344,7 +344,6 @@ impl AdminEngine {
                 "config".to_string(),
                 "dns".to_string(),
                 "tokens".to_string(),
-                "scheduler".to_string(),
                 "asyncapi".to_string(),
                 "security".to_string(),
             ],
@@ -367,20 +366,43 @@ impl AdminEngine {
     }
 
     async fn handle_routes(&self, session: &mut Session) -> pingora::Result<bool> {
-        let (routes, named_upstreams, mode_a_dispatch_policy) = if let Some(ds) = &self.dynamic_state {
-            let state = ds.load();
-            (state.routes.clone(), state.named_upstreams.clone(), state.mode_a.dispatch_policy.as_str().to_string())
-        } else {
-            (self.routes.clone(), self.named_upstreams.clone(), self.mode_a_dispatch_policy.clone())
-        };
+        let (routes, named_upstreams, mode_a_dispatch_policy, apps_cfg, default_app_id) =
+            if let Some(ds) = &self.dynamic_state {
+                let state = ds.load();
+                (
+                    state.routes.clone(),
+                    state.named_upstreams.clone(),
+                    state.mode_a.dispatch_policy.as_str().to_string(),
+                    state.apps.clone(),
+                    state.default_app.clone(),
+                )
+            } else {
+                (
+                    self.routes.clone(),
+                    self.named_upstreams.clone(),
+                    self.mode_a_dispatch_policy.clone(),
+                    Arc::new(Vec::new()),
+                    None,
+                )
+            };
+
+        let default_addr_opt = named_upstreams
+            .get("default")
+            .map(|a| a.to_string())
+            .or_else(|| self.default_upstream_addr.clone());
 
         let mut route_entries = Vec::new();
         for (name, r) in routes.iter() {
-            let target_name = r.upstream.clone().unwrap_or_else(|| "default".to_string());
+            let target_name = r
+                .upstream
+                .clone()
+                .or_else(|| self.default_upstream_name.clone())
+                .unwrap_or_else(|| "unassigned".to_string());
             let target_addr = named_upstreams
                 .get(&target_name)
                 .map(|a| a.to_string())
-                .unwrap_or_else(|| self.default_upstream_addr.clone());
+                .or_else(|| default_addr_opt.clone())
+                .unwrap_or_default();
 
             let (dispatch_policy, is_policy_override) = match r.mode {
                 crate::core::types::ExecutionStrategy::AsyncCommandReceipt => {
@@ -410,8 +432,31 @@ impl AdminEngine {
         }
         route_entries.sort_by(|a, b| a.name.cmp(&b.name));
 
+        // Build app routing entries from [[apps]]
+        let mut app_entries: Vec<AdminAppRouteEntry> = apps_cfg
+            .iter()
+            .map(|app| AdminAppRouteEntry {
+                id: app.id.clone(),
+                name: if app.name.is_empty() {
+                    app.id.clone()
+                } else {
+                    app.name.clone()
+                },
+                domains: app.domains.clone(),
+                path_prefixes: app.path_prefixes.clone(),
+                upstream: app.upstream.clone(),
+                upstream_addr: named_upstreams.get(&app.upstream).map(|a| a.to_string()),
+                is_default: default_app_id.as_deref() == Some(app.id.as_str()),
+            })
+            .collect();
+        app_entries.sort_by(|a, b| a.id.cmp(&b.id));
+
+        // Exclude synthetic "default" key when default_upstream is already exposed at top level
         let mut named_upstreams_list = Vec::new();
         for (name, addr) in named_upstreams.iter() {
+            if name == "default" && default_addr_opt.is_some() {
+                continue;
+            }
             named_upstreams_list.push(AdminNamedUpstream {
                 name: name.clone(),
                 addr: addr.to_string(),
@@ -419,18 +464,108 @@ impl AdminEngine {
         }
         named_upstreams_list.sort_by(|a, b| a.name.cmp(&b.name));
 
-        let default_addr = named_upstreams
-            .get("default")
-            .map(|a| a.to_string())
-            .unwrap_or_else(|| self.default_upstream_addr.clone());
-
         let routes_resp = AdminRoutesResponse {
-            default_upstream: self.default_upstream_name.clone(),
-            default_upstream_addr: default_addr,
+            default_upstream: default_addr_opt
+                .as_ref()
+                .map(|_| self.default_upstream_name.clone().unwrap_or_else(|| "default".to_string())),
+            default_upstream_addr: default_addr_opt,
             named_upstreams: named_upstreams_list,
+            apps: app_entries,
             routes: route_entries,
         };
         self.respond_json(session, 200, &routes_resp).await
+    }
+
+    async fn proxy_to_console_sidecar(
+        &self,
+        session: &mut Session,
+        console_base: &str,
+    ) -> pingora::Result<bool> {
+        let req_hdr = session.req_header();
+        let path_and_query = req_hdr
+            .uri
+            .path_and_query()
+            .map(|pq| pq.as_str())
+            .unwrap_or("/admin");
+        let target_url = format!("{}{}", console_base, path_and_query);
+
+        let method = reqwest::Method::from_bytes(req_hdr.method.as_str().as_bytes())
+            .unwrap_or(reqwest::Method::GET);
+
+        let mut req_builder = self.console_http_client.request(method, &target_url);
+        for (name, value) in req_hdr.headers.iter() {
+            let n = name.as_str();
+            if n.eq_ignore_ascii_case("host")
+                || n.eq_ignore_ascii_case("connection")
+                || n.eq_ignore_ascii_case("transfer-encoding")
+                || n.eq_ignore_ascii_case("content-length")
+            {
+                continue;
+            }
+            if let Ok(v) = value.to_str() {
+                req_builder = req_builder.header(n, v);
+            }
+        }
+
+        // Read optional request body for POST/PUT/PATCH/DELETE calls to sidecar BFF
+        if !matches!(req_hdr.method, http::Method::GET | http::Method::HEAD) {
+            let mut body_buf = Vec::new();
+            while let Ok(Some(chunk)) = session.read_request_body().await {
+                if body_buf.len() + chunk.len() > 8 * 1024 * 1024 {
+                    let err = serde_json::json!({ "error": "Payload Too Large" });
+                    return self.respond_json(session, 413, &err).await;
+                }
+                body_buf.extend_from_slice(&chunk);
+            }
+            if !body_buf.is_empty() {
+                req_builder = req_builder.body(body_buf);
+            }
+        }
+
+        match req_builder.send().await {
+            Ok(resp) => {
+                let status = resp.status().as_u16();
+                let resp_headers = resp.headers().clone();
+                let body_bytes = resp.bytes().await.unwrap_or_default();
+
+                let mut out_header = ResponseHeader::build(status, None)?;
+                for (name, value) in resp_headers.iter() {
+                    let n = name.as_str();
+                    if n.eq_ignore_ascii_case("transfer-encoding")
+                        || n.eq_ignore_ascii_case("connection")
+                        || n.eq_ignore_ascii_case("content-length")
+                    {
+                        continue;
+                    }
+                    if let Ok(v) = value.to_str() {
+                        let _ = out_header.insert_header(n.to_string(), v);
+                    }
+                }
+                let _ = out_header.insert_header("content-length", body_bytes.len().to_string());
+
+                if session
+                    .write_response_header(Box::new(out_header), false)
+                    .await
+                    .is_ok()
+                {
+                    let _ = session.write_response_body(Some(body_bytes), true).await;
+                }
+                Ok(true)
+            }
+            Err(e) => {
+                log::warn!(
+                    "Failed to proxy admin UI request to SpectraConsole sidecar ({}): {}",
+                    target_url,
+                    e
+                );
+                let err = serde_json::json!({
+                    "error": "Bad Gateway",
+                    "message": format!("SpectraConsole sidecar unreachable at {}", console_base),
+                    "details": e.to_string(),
+                });
+                self.respond_json(session, 502, &err).await
+            }
+        }
     }
 
     async fn handle_not_found(&self, session: &mut Session, path: &str) -> pingora::Result<bool> {
@@ -459,9 +594,6 @@ impl AdminEngine {
                 "/admin/api/v1/dns/rescan",
                 "/admin/api/v1/tokens",
                 "/admin/api/v1/tokens/:id/revoke",
-                "/admin/api/v1/scheduler",
-                "/admin/api/v1/schedules",
-                "/admin/api/v1/schedules/:name/run",
                 "/admin/api/v1/asyncapi.json"
             ]
         });
@@ -625,54 +757,9 @@ mod tests {
     }
 
     #[test]
-    fn test_admin_html_embedding() {
-        assert!(ADMIN_HTML.contains("<!DOCTYPE html>"));
-        assert!(ADMIN_HTML.contains("SpectraGQL"));
-        assert!(ADMIN_HTML.contains("SPECTRA"));
-        assert!(ADMIN_HTML.contains("GQL"));
-        assert!(ADMIN_HTML.contains("Mutation Routing Breakdown"));
-        assert!(ADMIN_HTML.contains("/admin/api/v1/status"));
-        assert!(ADMIN_HTML.contains("/admin/api/v1/schema"));
-        assert!(ADMIN_HTML.contains("/admin/api/v1/dns/rescan"));
-        assert!(ADMIN_HTML.contains("/admin/api/v1/auth/verify"));
-        assert!(ADMIN_HTML.contains("Rescan DNS"));
-        assert!(ADMIN_HTML.contains("admin-settings-modal"));
-        assert!(ADMIN_HTML.contains("Admin UI Settings &amp; Authentication"));
-        assert!(ADMIN_HTML.contains("toast-notification"));
-        assert!(ADMIN_HTML.contains("/admin/api/v1/tokens"));
-        assert!(ADMIN_HTML.contains("/admin/security"));
-        assert!(!ADMIN_HTML.contains("id=\"tokens-modal\""));
-        assert!(!ADMIN_HTML.contains("id=\"config-auth-token\""));
-        assert!(ADMIN_HTML.contains("/admin/api/v1/schedules"));
-        assert!(ADMIN_HTML.contains("/admin/api/v1/scheduler"));
-        assert!(ADMIN_HTML.contains("schedules-modal"));
-        assert!(ADMIN_HTML.contains("mutation-schedule-modal"));
-        assert!(ADMIN_HTML.contains("Scheduled Mutation Builder"));
-        assert!(ADMIN_HTML.contains("create-token-app"));
-        assert!(ADMIN_HTML.contains("matrix-table"));
-        assert!(ADMIN_HTML.contains("wizard-steps"));
-        assert!(ADMIN_HTML.contains("builder-pane-step-1"));
-        assert!(ADMIN_HTML.contains("builder-pane-step-2"));
-        assert!(ADMIN_HTML.contains("builder-pane-step-3"));
-        assert!(ADMIN_HTML.contains("builder-cmd-preview-card"));
-        assert!(ADMIN_HTML.contains("/admin/api/v1/asyncapi.json"));
-        assert!(ADMIN_HTML.contains("/admin/asyncapi"));
-        assert!(ADMIN_HTML.contains("AsyncAPI 3.0"));
-        assert!(ADMIN_HTML.contains("openInAsyncApiStudio"));
-        assert!(!ADMIN_HTML.contains('⚡'), "Admin UI must not contain lightning bolt emoji");
-    }
-
-    #[test]
-    fn test_asyncapi_html_embedding() {
-        assert!(ASYNCAPI_HTML.contains("<!DOCTYPE html>"));
-        assert!(ASYNCAPI_HTML.contains("AsyncAPI 3.0"));
-        assert!(ASYNCAPI_HTML.contains("CloudEvents 1.0"));
-        assert!(ASYNCAPI_HTML.contains("/admin/api/v1/asyncapi.json"));
-        assert!(ASYNCAPI_HTML.contains("openStudio"));
-        assert!(ASYNCAPI_HTML.contains("downloadJson"));
-        assert!(ASYNCAPI_HTML.contains("visualizer-container"));
-        assert!(ASYNCAPI_HTML.contains("explorer-channels-list"));
-        assert!(!ASYNCAPI_HTML.contains('⚡'), "AsyncAPI UI must not contain lightning bolt emoji");
+    fn test_favicon_embedding() {
+        assert!(FAVICON_SVG.contains("<svg"));
+        assert!(FAVICON_SVG.contains("SpectraGQL Favicon"));
     }
 
     #[test]
@@ -702,12 +789,13 @@ mod tests {
         assert!(status_json.contains("\"sync_enabled\":true"));
 
         let routes = AdminRoutesResponse {
-            default_upstream: "core".to_string(),
-            default_upstream_addr: "127.0.0.1:4000".to_string(),
+            default_upstream: Some("core".to_string()),
+            default_upstream_addr: Some("127.0.0.1:4000".to_string()),
             named_upstreams: vec![AdminNamedUpstream {
                 name: "inventory".to_string(),
                 addr: "127.0.0.1:5001".to_string(),
             }],
+            apps: vec![],
             routes: vec![AdminRouteEntry {
                 name: "inv_upd".to_string(),
                 operation: "adjustInventory".to_string(),
@@ -751,6 +839,8 @@ mod tests {
                 changed: false,
                 backends: vec!["10.0.0.2:8080".to_string()],
                 algorithm: Some("RoundRobin".to_string()),
+                resolved: true,
+                error: None,
             }],
         };
         let status_json = serde_json::to_string(&status).unwrap();
@@ -771,6 +861,8 @@ mod tests {
                 changed: true,
                 backends: vec!["10.0.0.2:8080".to_string()],
                 algorithm: Some("RoundRobin".to_string()),
+                resolved: true,
+                error: None,
             }],
         };
         let rescan_json = serde_json::to_string(&rescan).unwrap();
@@ -869,21 +961,8 @@ mod tests {
     }
 
     #[test]
-    fn test_security_workbench_embedding_and_summary() {
-        // 1. Verify SECURITY_HTML embeds all 4 separated workbench tabs and JS
-        assert!(SECURITY_HTML.contains("id=\"panel-tokens\""));
-        assert!(SECURITY_HTML.contains("id=\"panel-rbac\""));
-        assert!(SECURITY_HTML.contains("id=\"panel-upstreams\""));
-        assert!(SECURITY_HTML.contains("id=\"panel-identity\""));
-        assert!(SECURITY_HTML.contains("/admin/api/v1/security"));
-        assert!(SECURITY_HTML.contains("submitSecCreateToken"));
-
-        // 2. Verify AdminRouter matches /admin/security and /admin/api/v1/security
+    fn test_security_summary_and_router() {
         let router = AdminRouter::new("/admin");
-        assert!(matches!(
-            router.match_route(&http::Method::GET, "/admin/security"),
-            Some((AdminRoute::SecurityUi, _))
-        ));
         assert!(matches!(
             router.match_route(&http::Method::GET, "/admin/api/v1/security"),
             Some((AdminRoute::SecuritySummary, _))

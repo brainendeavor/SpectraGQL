@@ -67,10 +67,29 @@ pub struct AdminNamedUpstream {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdminAppRouteEntry {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub domains: Vec<String>,
+    #[serde(default)]
+    pub path_prefixes: Vec<String>,
+    pub upstream: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_addr: Option<String>,
+    #[serde(default)]
+    pub is_default: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AdminRoutesResponse {
-    pub default_upstream: String,
-    pub default_upstream_addr: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_upstream: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_upstream_addr: Option<String>,
     pub named_upstreams: Vec<AdminNamedUpstream>,
+    #[serde(default)]
+    pub apps: Vec<AdminAppRouteEntry>,
     pub routes: Vec<AdminRouteEntry>,
 }
 
@@ -195,6 +214,10 @@ pub struct AdminDnsUpstreamEntry {
     pub backends: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub algorithm: Option<String>,
+    #[serde(default = "default_true")]
+    pub resolved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -310,60 +333,6 @@ pub struct AdminSecuritySummaryResponse {
     pub total_service_tokens_count: usize,
     pub config_store_backend: String,
     pub admin_auth_required: bool,
-}
-
-fn default_timezone() -> String {
-    "UTC".to_string()
-}
-
-fn default_post_method() -> String {
-    "POST".to_string()
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct AdminScheduleSummary {
-    pub name: String,
-    pub schedule: String,
-    pub timezone: String,
-    pub target_url: String,
-    pub method: String,
-    pub next_run: Option<String>,
-    pub last_status: Option<String>,
-    pub success_count: u64,
-    pub error_count: u64,
-    pub disabled: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct AdminScheduleCreateRequest {
-    pub name: String,
-    pub schedule: String,
-    #[serde(default = "default_timezone")]
-    pub timezone: String,
-    pub target_url: Option<String>,
-    #[serde(default = "default_post_method")]
-    pub method: String,
-    #[serde(default)]
-    pub headers: HashMap<String, String>,
-    pub body: Option<String>,
-    #[serde(default)]
-    pub disabled: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct AdminScheduleRunResponse {
-    pub success: bool,
-    pub job_name: String,
-    pub message: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct AdminSchedulerStatusResponse {
-    pub enabled: bool,
-    pub url: String,
-    pub available: bool,
-    pub target_gateway_url: String,
-    pub total_jobs: usize,
 }
 
 

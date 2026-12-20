@@ -28,15 +28,8 @@ pub enum AdminRoute {
     TokenCreate,
     TokenRevoke,
     TokenDelete,
-    SchedulerStatus,
-    SchedulesList,
-    ScheduleCreate,
-    ScheduleRun,
-    ScheduleDelete,
     AsyncApi,
-    AsyncApiUi,
     SecuritySummary,
-    SecurityUi,
     SecurityLockdown,
 }
 
@@ -80,26 +73,6 @@ impl AdminRouter {
             let _ = get_router.insert("/admin/favicon.ico", AdminRoute::Favicon);
         }
 
-        // AsyncAPI Full-Tab UI routes
-        let _ = get_router.insert(format!("{}/asyncapi", clean_prefix), AdminRoute::AsyncApiUi);
-        let _ = get_router.insert(format!("{}/asyncapi/", clean_prefix), AdminRoute::AsyncApiUi);
-        let _ = get_router.insert(format!("{}/asyncapi.html", clean_prefix), AdminRoute::AsyncApiUi);
-        if clean_prefix != "/admin" {
-            let _ = get_router.insert("/admin/asyncapi", AdminRoute::AsyncApiUi);
-            let _ = get_router.insert("/admin/asyncapi/", AdminRoute::AsyncApiUi);
-            let _ = get_router.insert("/admin/asyncapi.html", AdminRoute::AsyncApiUi);
-        }
-
-        // Security & Zero-Trust Full-Viewport Workbench UI routes
-        let _ = get_router.insert(format!("{}/security", clean_prefix), AdminRoute::SecurityUi);
-        let _ = get_router.insert(format!("{}/security/", clean_prefix), AdminRoute::SecurityUi);
-        let _ = get_router.insert(format!("{}/security.html", clean_prefix), AdminRoute::SecurityUi);
-        if clean_prefix != "/admin" {
-            let _ = get_router.insert("/admin/security", AdminRoute::SecurityUi);
-            let _ = get_router.insert("/admin/security/", AdminRoute::SecurityUi);
-            let _ = get_router.insert("/admin/security.html", AdminRoute::SecurityUi);
-        }
-
         // GET endpoints
         let get_routes = [
             ("/admin/api/v1/status", AdminRoute::Status),
@@ -128,10 +101,6 @@ impl AdminRouter {
             ("/admin/api/auth/verify", AdminRoute::AuthVerify),
             ("/admin/api/v1/tokens", AdminRoute::TokensList),
             ("/admin/api/tokens", AdminRoute::TokensList),
-            ("/admin/api/v1/scheduler", AdminRoute::SchedulerStatus),
-            ("/admin/api/scheduler", AdminRoute::SchedulerStatus),
-            ("/admin/api/v1/schedules", AdminRoute::SchedulesList),
-            ("/admin/api/schedules", AdminRoute::SchedulesList),
             ("/admin/api/v1/asyncapi.json", AdminRoute::AsyncApi),
             ("/admin/api/asyncapi.json", AdminRoute::AsyncApi),
             ("/admin/api/v1/asyncapi", AdminRoute::AsyncApi),
@@ -172,12 +141,6 @@ impl AdminRouter {
             ("/admin/api/tokens/{id}/revoke", AdminRoute::TokenRevoke),
             ("/admin/api/v1/tokens/{id}/delete", AdminRoute::TokenDelete),
             ("/admin/api/tokens/{id}/delete", AdminRoute::TokenDelete),
-            ("/admin/api/v1/schedules", AdminRoute::ScheduleCreate),
-            ("/admin/api/schedules", AdminRoute::ScheduleCreate),
-            ("/admin/api/v1/schedules/{name}/run", AdminRoute::ScheduleRun),
-            ("/admin/api/schedules/{name}/run", AdminRoute::ScheduleRun),
-            ("/admin/api/v1/schedules/{name}/delete", AdminRoute::ScheduleDelete),
-            ("/admin/api/schedules/{name}/delete", AdminRoute::ScheduleDelete),
             ("/admin/api/v1/security/lockdown", AdminRoute::SecurityLockdown),
             ("/admin/api/security/lockdown", AdminRoute::SecurityLockdown),
         ];
@@ -208,8 +171,6 @@ impl AdminRouter {
         let delete_routes = [
             ("/admin/api/v1/tokens/{id}", AdminRoute::TokenDelete),
             ("/admin/api/tokens/{id}", AdminRoute::TokenDelete),
-            ("/admin/api/v1/schedules/{name}", AdminRoute::ScheduleDelete),
-            ("/admin/api/schedules/{name}", AdminRoute::ScheduleDelete),
         ];
 
         for (pattern, route) in delete_routes {
@@ -227,6 +188,11 @@ impl AdminRouter {
             delete_router,
             path_prefix: clean_prefix,
         }
+    }
+
+    pub fn is_api_path(&self, path: &str) -> bool {
+        let custom_api = format!("{}/api/", self.path_prefix);
+        path.starts_with("/admin/api/") || path.starts_with(&custom_api)
     }
 
     pub fn match_route(
@@ -447,31 +413,6 @@ mod tests {
         assert_eq!(route, AdminRoute::TokenDelete);
         assert_eq!(params.get("id").map(|s| s.as_str()), Some("st_123"));
 
-        // Schedule routes
-        assert_eq!(
-            router.match_route(&Method::GET, "/admin/api/v1/scheduler").map(|(r, _)| r),
-            Some(AdminRoute::SchedulerStatus)
-        );
-        assert_eq!(
-            router.match_route(&Method::GET, "/admin/api/v1/schedules").map(|(r, _)| r),
-            Some(AdminRoute::SchedulesList)
-        );
-        assert_eq!(
-            router.match_route(&Method::POST, "/admin/api/v1/schedules").map(|(r, _)| r),
-            Some(AdminRoute::ScheduleCreate)
-        );
-        let (route, params) = router
-            .match_route(&Method::POST, "/admin/api/v1/schedules/daily-billing/run")
-            .unwrap();
-        assert_eq!(route, AdminRoute::ScheduleRun);
-        assert_eq!(params.get("name").map(|s| s.as_str()), Some("daily-billing"));
-
-        let (route, params) = router
-            .match_route(&Method::DELETE, "/admin/api/v1/schedules/daily-billing")
-            .unwrap();
-        assert_eq!(route, AdminRoute::ScheduleDelete);
-        assert_eq!(params.get("name").map(|s| s.as_str()), Some("daily-billing"));
-
         // AsyncAPI routes
         assert_eq!(
             router.match_route(&Method::GET, "/admin/api/v1/asyncapi.json").map(|(r, _)| r),
@@ -484,18 +425,6 @@ mod tests {
         assert_eq!(
             router.match_route(&Method::GET, "/admin/api/v1/asyncapi").map(|(r, _)| r),
             Some(AdminRoute::AsyncApi)
-        );
-        assert_eq!(
-            router.match_route(&Method::GET, "/admin/asyncapi").map(|(r, _)| r),
-            Some(AdminRoute::AsyncApiUi)
-        );
-        assert_eq!(
-            router.match_route(&Method::GET, "/admin/asyncapi/").map(|(r, _)| r),
-            Some(AdminRoute::AsyncApiUi)
-        );
-        assert_eq!(
-            router.match_route(&Method::GET, "/admin/asyncapi.html").map(|(r, _)| r),
-            Some(AdminRoute::AsyncApiUi)
         );
 
         // Unknown
@@ -522,9 +451,7 @@ mod tests {
             router.match_route(&Method::GET, "/spectra-admin/api/v1/status").map(|(r, _)| r),
             Some(AdminRoute::Status)
         );
-        assert_eq!(
-            router.match_route(&Method::GET, "/spectra-admin/asyncapi").map(|(r, _)| r),
-            Some(AdminRoute::AsyncApiUi)
-        );
+        assert!(router.is_api_path("/spectra-admin/api/v1/status"));
+        assert!(!router.is_api_path("/spectra-admin/assets/app.js"));
     }
 }
