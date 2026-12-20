@@ -263,6 +263,11 @@ impl SpectraUpstreamConfig {
             vec![]
         }
     }
+
+    /// Returns true if this upstream has at least one target address or shard configured.
+    pub fn is_configured(&self) -> bool {
+        !self.all_target_addresses().is_empty() || !self.shards.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
@@ -507,6 +512,10 @@ pub struct SpectraAdminConfig {
     pub enable_ui: bool,
     #[serde(default)]
     pub deploy_token: Option<String>,
+    /// Optional SpectraConsole sidecar base URL (e.g. `http://127.0.0.1:9090`) to reverse-proxy
+    /// `/admin` UI requests to while keeping `/admin/api/*` local to SpectraGQL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub console_upstream: Option<String>,
 }
 
 /// Resolved binding mode for the SpectraGQL Admin plane (determined strictly at config time).
@@ -561,6 +570,7 @@ impl Default for SpectraAdminConfig {
             allowed_ips: default_allowed_ips(),
             enable_ui: true,
             deploy_token: None,
+            console_upstream: None,
         }
     }
 }
@@ -643,42 +653,13 @@ pub struct ServiceTokenConfig {
     pub created_at: String,
 }
 
-fn default_scheduler_url() -> String {
-    "http://localhost:8080".to_string()
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub struct SpectraSchedulerConfig {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default = "default_scheduler_url")]
-    pub url: String,
-    #[serde(default)]
-    pub auth_token: Option<String>,
-    #[serde(default)]
-    pub target_gateway_url: Option<String>,
-    #[serde(default)]
-    pub default_headers: HashMap<String, String>,
-}
-
-impl Default for SpectraSchedulerConfig {
-    fn default() -> Self {
-        SpectraSchedulerConfig {
-            enabled: false,
-            url: default_scheduler_url(),
-            auth_token: None,
-            target_gateway_url: None,
-            default_headers: HashMap::new(),
-        }
-    }
-}
-
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct SpectraConfig {
     pub bind_addr: String,
     pub gql: SpectraGqlConfig,
     pub rest: SpectraRestConfig,
-    pub upstream: SpectraUpstreamConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<SpectraUpstreamConfig>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub upstreams: HashMap<String, SpectraUpstreamConfig>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -694,8 +675,6 @@ pub struct SpectraConfig {
     pub admin: SpectraAdminConfig,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub service_tokens: Vec<ServiceTokenConfig>,
-    #[serde(default)]
-    pub scheduler: SpectraSchedulerConfig,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub interceptors: HashMap<String, InterceptorConfig>,
     #[serde(default)]
@@ -712,11 +691,7 @@ impl SpectraConfig {
     pub fn base_builder() -> Result<config::ConfigBuilder<config::builder::DefaultState>, ConfigError> {
         Config::builder()
             .set_default("bind_addr", "0.0.0.0:8000")?
-            .set_default("upstream.addr", "localhost:4000")?
-            .set_default("upstream.name", "default")?
             .set_default("dispatch.method", "nats")?
-            .set_default("scheduler.enabled", false)?
-            .set_default("scheduler.url", "http://localhost:8080")?
             .set_default("dispatch.addr", "127.0.0.1:4222")?
             .set_default("dispatch.name", "default")?
             .set_default("gql.paths", "/gql,/graphql")?
@@ -778,6 +753,7 @@ impl SpectraConfig {
             ("bind_addr", &["SPECTRA_BIND_ADDR", "SPECTRAGQL_BIND_ADDR"]),
             ("admin.bind_addr", &["SPECTRA_ADMIN_BIND_ADDR", "SPECTRA_ADMIN__BIND_ADDR", "SPECTRAGQL_ADMIN_BIND_ADDR"]),
             ("admin.path_prefix", &["SPECTRA_ADMIN_PATH_PREFIX", "SPECTRAGQL_ADMIN_PATH_PREFIX"]),
+            ("admin.console_upstream", &["SPECTRA_CONSOLE_UPSTREAM", "SPECTRA_ADMIN_CONSOLE_UPSTREAM", "SPECTRAGQL_CONSOLE_UPSTREAM"]),
             ("dispatch.method", &["SPECTRA_DISPATCH_METHOD", "SPECTRAGQL_DISPATCH_METHOD"]),
             ("dispatch.addr", &["SPECTRA_DISPATCH_ADDR", "SPECTRAGQL_DISPATCH_ADDR"]),
             ("upstream.addr", &["SPECTRA_UPSTREAM_ADDR", "SPECTRAGQL_UPSTREAM_ADDR"]),
@@ -882,16 +858,24 @@ impl SpectraConfig {
         toml::to_string_pretty(self)
     }
 
-    pub fn gql_upstream(&self) -> &SpectraUpstreamConfig {
-        self.gql.upstream.as_ref().unwrap_or(&self.upstream)
+    pub fn gql_upstream(&self) -> Option<&SpectraUpstreamConfig> {
+        self.gql
+            .upstream
+            .as_ref()
+            .or(self.upstream.as_ref())
+            .filter(|u| u.is_configured())
     }
 
     pub fn gql_dispatch(&self) -> &SpectraDispatchConfig {
         self.gql.dispatch.as_ref().unwrap_or(&self.dispatch)
     }
 
-    pub fn rest_upstream(&self) -> &SpectraUpstreamConfig {
-        self.rest.upstream.as_ref().unwrap_or(&self.upstream)
+    pub fn rest_upstream(&self) -> Option<&SpectraUpstreamConfig> {
+        self.rest
+            .upstream
+            .as_ref()
+            .or(self.upstream.as_ref())
+            .filter(|u| u.is_configured())
     }
 
     pub fn rest_dispatch(&self) -> &SpectraDispatchConfig {
@@ -911,23 +895,27 @@ impl SpectraConfig {
         let mut map = HashMap::new();
         let mut targets = HashMap::new();
 
-        // 1. Default upstream
-        let def_targets = self.gql_upstream().all_target_addresses();
-        let def_addr_str = def_targets.first().cloned().unwrap_or_else(|| self.gql_upstream().addr.clone());
-        let def_addr = def_addr_str
-            .to_socket_addrs()?
-            .next()
-            .ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    format!("Could not resolve default upstream: {}", def_addr_str),
-                )
-            })?;
-        map.insert("default".to_string(), def_addr);
-        targets.insert("default".to_string(), def_addr_str.clone());
-        if !self.gql_upstream().name.is_empty() && self.gql_upstream().name != "default" {
-            map.insert(self.gql_upstream().name.clone(), def_addr);
-            targets.insert(self.gql_upstream().name.clone(), def_addr_str.clone());
+        // 1. Optional default upstream (only when explicitly configured)
+        if let Some(def_upstream) = self.gql_upstream() {
+            let def_targets = def_upstream.all_target_addresses();
+            let def_addr_str = def_targets.first().cloned().unwrap_or_else(|| def_upstream.addr.clone());
+            if !def_addr_str.is_empty() {
+                let def_addr = def_addr_str
+                    .to_socket_addrs()?
+                    .next()
+                    .ok_or_else(|| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::NotFound,
+                            format!("Could not resolve default upstream: {}", def_addr_str),
+                        )
+                    })?;
+                map.insert("default".to_string(), def_addr);
+                targets.insert("default".to_string(), def_addr_str.clone());
+                if !def_upstream.name.is_empty() && def_upstream.name != "default" {
+                    map.insert(def_upstream.name.clone(), def_addr);
+                    targets.insert(def_upstream.name.clone(), def_addr_str);
+                }
+            }
         }
 
         // 2. Named upstreams
@@ -994,13 +982,15 @@ impl SpectraConfig {
             Ok((addrs, target_strs))
         };
 
-        // 1. Default upstream
-        let (def_addrs, def_targets) = resolve_cfg_targets(self.gql_upstream())?;
-        map.insert("default".to_string(), def_addrs.clone());
-        targets.insert("default".to_string(), def_targets.clone());
-        if !self.gql_upstream().name.is_empty() && self.gql_upstream().name != "default" {
-            map.insert(self.gql_upstream().name.clone(), def_addrs);
-            targets.insert(self.gql_upstream().name.clone(), def_targets);
+        // 1. Optional default upstream (only when explicitly configured)
+        if let Some(def_upstream) = self.gql_upstream() {
+            let (def_addrs, def_targets) = resolve_cfg_targets(def_upstream)?;
+            map.insert("default".to_string(), def_addrs.clone());
+            targets.insert("default".to_string(), def_targets.clone());
+            if !def_upstream.name.is_empty() && def_upstream.name != "default" {
+                map.insert(def_upstream.name.clone(), def_addrs);
+                targets.insert(def_upstream.name.clone(), def_targets);
+            }
         }
 
         // 2. Named upstreams
@@ -1274,7 +1264,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(cfg.bind_addr, "0.0.0.0:8000");
-        assert_eq!(cfg.upstream.addr, "127.0.0.1:4000");
+        assert_eq!(cfg.upstream.as_ref().unwrap().addr, "127.0.0.1:4000");
         assert_eq!(cfg.upstreams.len(), 2);
         assert_eq!(cfg.upstreams.get("inventory").unwrap().addr, "127.0.0.1:5001");
         assert_eq!(cfg.upstreams.get("crm").unwrap().addr, "127.0.0.1:5002");
@@ -1601,10 +1591,11 @@ addr = "127.0.0.1:4222"
 name = "default"
 "#;
         let cfg = SpectraConfig::from_toml_str(toml_str).unwrap();
-        assert_eq!(cfg.upstream.algorithm, LoadBalancingAlgorithm::Consistent);
-        assert_eq!(cfg.upstream.hash_key, Some(HashKeySource::Header("x-tenant-id".to_string())));
-        assert_eq!(cfg.upstream.replica_spread, Some(2));
-        assert_eq!(cfg.upstream.all_target_addresses(), vec!["127.0.0.1:8080", "127.0.0.1:8081"]);
+        let up = cfg.upstream.as_ref().unwrap();
+        assert_eq!(up.algorithm, LoadBalancingAlgorithm::Consistent);
+        assert_eq!(up.hash_key, Some(HashKeySource::Header("x-tenant-id".to_string())));
+        assert_eq!(up.replica_spread, Some(2));
+        assert_eq!(up.all_target_addresses(), vec!["127.0.0.1:8080", "127.0.0.1:8081"]);
 
         let inv = cfg.upstreams.get("inventory").unwrap();
         assert_eq!(inv.algorithm, LoadBalancingAlgorithm::RoundRobin);

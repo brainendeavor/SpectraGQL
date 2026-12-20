@@ -5,22 +5,47 @@ use crate::idempotency::IdempotencyEngine;
 use crate::subscriptions::SubscriptionHub;
 
 impl AdminEngine {
+    fn resolve_introspection_target(
+        &self,
+    ) -> (std::sync::Arc<std::collections::HashMap<String, crate::core::config::SpectraRouteConfig>>, Option<String>) {
+        if let Some(ds) = &self.dynamic_state {
+            let state = ds.load();
+            let addr = state
+                .default_app
+                .as_ref()
+                .and_then(|def_id| state.apps.iter().find(|a| &a.id == def_id))
+                .and_then(|app| state.named_upstreams.get(&app.upstream))
+                .or_else(|| state.named_upstreams.get("default"))
+                .or_else(|| {
+                    let mut names: Vec<&String> = state.named_upstreams.keys().collect();
+                    names.sort();
+                    names.first().and_then(|k| state.named_upstreams.get(*k))
+                })
+                .map(|a| a.to_string())
+                .or_else(|| self.default_upstream_addr.clone());
+            (state.routes.clone(), addr)
+        } else {
+            let addr = self.default_upstream_addr.clone().or_else(|| {
+                let mut names: Vec<&String> = self.named_upstreams.keys().collect();
+                names.sort();
+                names.first().and_then(|k| self.named_upstreams.get(*k)).map(|a| a.to_string())
+            });
+            (self.routes.clone(), addr)
+        }
+    }
+
     pub(crate) async fn handle_schema(&self, session: &mut Session) -> pingora::Result<bool> {
         if let Some(coverage) = self.schema_inspector.get_coverage().await {
             return self.respond_json(session, 200, &coverage).await;
         }
 
-        // Read live routes & upstream from DynamicGatewayState when available
-        let (routes, upstream_addr) = if let Some(ds) = &self.dynamic_state {
-            let state = ds.load();
-            let addr = state
-                .named_upstreams
-                .get("default")
-                .map(|a| a.to_string())
-                .unwrap_or_else(|| self.default_upstream_addr.clone());
-            (state.routes.clone(), addr)
-        } else {
-            (self.routes.clone(), self.default_upstream_addr.clone())
+        let (routes, upstream_addr_opt) = self.resolve_introspection_target();
+        let Some(upstream_addr) = upstream_addr_opt else {
+            let err_body = serde_json::json!({
+                "error": "No GraphQL Upstream Configured",
+                "details": "No upstream address is configured for schema introspection."
+            });
+            return self.respond_json(session, 502, &err_body).await;
         };
 
         // Attempt on-demand refresh
@@ -44,10 +69,18 @@ impl AdminEngine {
     }
 
     pub(crate) async fn handle_schema_refresh(&self, session: &mut Session) -> pingora::Result<bool> {
-        let upstream_url = format!("http://{}/graphql", self.default_upstream_addr);
+        let (routes, upstream_addr_opt) = self.resolve_introspection_target();
+        let Some(upstream_addr) = upstream_addr_opt else {
+            let err_body = serde_json::json!({
+                "error": "No GraphQL Upstream Configured",
+                "details": "No upstream address is configured for schema introspection."
+            });
+            return self.respond_json(session, 502, &err_body).await;
+        };
+        let upstream_url = format!("http://{}/graphql", upstream_addr);
         match self
             .schema_inspector
-            .refresh(&upstream_url, &self.routes)
+            .refresh(&upstream_url, &routes)
             .await
         {
             Ok(coverage) => {

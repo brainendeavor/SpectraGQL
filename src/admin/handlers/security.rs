@@ -96,7 +96,7 @@ impl AdminEngine {
                     .as_ref()
                     .and_then(|cfg| {
                         if key == "default" {
-                            cfg.gql_upstream().access.as_ref()
+                            cfg.gql_upstream().and_then(|u| u.access.as_ref())
                         } else {
                             cfg.upstreams.get(key).and_then(|u| u.access.as_ref())
                         }

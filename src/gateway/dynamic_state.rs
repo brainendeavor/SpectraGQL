@@ -67,13 +67,14 @@ impl DynamicGatewayState {
 
         let mut upstream_pools = HashMap::new();
 
-        // 1. Default pool
-        let def_cfg = new_cfg.gql_upstream();
-        let def_addrs = pools_addrs.get("default").cloned().unwrap_or_default();
-        let def_pool = Arc::new(UpstreamPool::new(def_cfg, &def_addrs)?);
-        upstream_pools.insert("default".to_string(), def_pool.clone());
-        if !def_cfg.name.is_empty() && def_cfg.name != "default" {
-            upstream_pools.insert(def_cfg.name.clone(), def_pool);
+        // 1. Optional default pool (only when explicitly configured)
+        if let Some(def_cfg) = new_cfg.gql_upstream() {
+            let def_addrs = pools_addrs.get("default").cloned().unwrap_or_default();
+            let def_pool = Arc::new(UpstreamPool::new(def_cfg, &def_addrs)?);
+            upstream_pools.insert("default".to_string(), def_pool.clone());
+            if !def_cfg.name.is_empty() && def_cfg.name != "default" {
+                upstream_pools.insert(def_cfg.name.clone(), def_pool);
+            }
         }
 
         // 2. Named pools
@@ -188,6 +189,8 @@ impl DynamicGatewayState {
                         changed: is_changed,
                         backends: backends_str,
                         algorithm: algo_str,
+                        resolved: true,
+                        error: None,
                     });
                 }
             } else if let Some(err) = last_err {
@@ -198,11 +201,11 @@ impl DynamicGatewayState {
                     err,
                     prev_addr
                 );
+                let algo_str = pool_opt.map(|p| format!("{:?}", p.algorithm));
                 if let Some(pa) = prev_addr {
                     let backends_str = pool_opt
                         .map(|p| p.backends().into_iter().map(|a| a.to_string()).collect())
                         .unwrap_or_else(|| vec![pa.to_string()]);
-                    let algo_str = pool_opt.map(|p| format!("{:?}", p.algorithm));
 
                     upstream_entries.push(crate::admin::api::AdminDnsUpstreamEntry {
                         name: name.clone(),
@@ -212,6 +215,20 @@ impl DynamicGatewayState {
                         changed: false,
                         backends: backends_str,
                         algorithm: algo_str,
+                        resolved: false,
+                        error: Some(err.to_string()),
+                    });
+                } else {
+                    upstream_entries.push(crate::admin::api::AdminDnsUpstreamEntry {
+                        name: name.clone(),
+                        target: target.clone(),
+                        current_addr: String::new(),
+                        previous_addr: None,
+                        changed: false,
+                        backends: vec![],
+                        algorithm: algo_str,
+                        resolved: false,
+                        error: Some(err.to_string()),
                     });
                 }
             } else {
@@ -220,11 +237,11 @@ impl DynamicGatewayState {
                     name,
                     target
                 );
+                let algo_str = pool_opt.map(|p| format!("{:?}", p.algorithm));
                 if let Some(pa) = prev_addr {
                     let backends_str = pool_opt
                         .map(|p| p.backends().into_iter().map(|a| a.to_string()).collect())
                         .unwrap_or_else(|| vec![pa.to_string()]);
-                    let algo_str = pool_opt.map(|p| format!("{:?}", p.algorithm));
 
                     upstream_entries.push(crate::admin::api::AdminDnsUpstreamEntry {
                         name: name.clone(),
@@ -234,6 +251,20 @@ impl DynamicGatewayState {
                         changed: false,
                         backends: backends_str,
                         algorithm: algo_str,
+                        resolved: false,
+                        error: Some("No addresses resolved".to_string()),
+                    });
+                } else {
+                    upstream_entries.push(crate::admin::api::AdminDnsUpstreamEntry {
+                        name: name.clone(),
+                        target: target.clone(),
+                        current_addr: String::new(),
+                        previous_addr: None,
+                        changed: false,
+                        backends: vec![],
+                        algorithm: algo_str,
+                        resolved: false,
+                        error: Some("No addresses resolved".to_string()),
                     });
                 }
             }
@@ -269,16 +300,17 @@ impl DynamicGatewayState {
         let current_state = dynamic_state.load();
         let mut upstream_entries = Vec::new();
         for (name, target) in current_state.upstream_targets.iter() {
-            let current_addr = current_state
+            let current_addr_opt = current_state
                 .named_upstreams
                 .get(name)
-                .map(|a| a.to_string())
-                .unwrap_or_else(|| "unresolved".to_string());
+                .map(|a| a.to_string());
             let pool = current_state.upstream_pools.get(name);
-            let backends = pool
+            let backends: Vec<String> = pool
                 .map(|p| p.backends().into_iter().map(|a| a.to_string()).collect())
                 .unwrap_or_default();
             let algorithm = pool.map(|p| format!("{:?}", p.algorithm));
+            let resolved = current_addr_opt.is_some() || !backends.is_empty();
+            let current_addr = current_addr_opt.unwrap_or_else(|| "unresolved".to_string());
 
             upstream_entries.push(crate::admin::api::AdminDnsUpstreamEntry {
                 name: name.clone(),
@@ -288,6 +320,8 @@ impl DynamicGatewayState {
                 changed: false,
                 backends,
                 algorithm,
+                resolved,
+                error: if resolved { None } else { Some("Unresolved".to_string()) },
             });
         }
         upstream_entries.sort_by(|a, b| a.name.cmp(&b.name));

@@ -32,7 +32,7 @@ use super::ServiceHandle;
 #[derive(Clone)]
 pub struct ServiceConfig {
     pub service: Arc<ProxyService>,
-    pub upstream_addr: std::net::SocketAddr,
+    pub upstream_addr: Option<std::net::SocketAddr>,
     pub upstream_routes: String,
 }
 
@@ -69,7 +69,7 @@ impl ServiceConfig {
     ) -> Self {
         Self::try_new(
             service_type,
-            upstream_address,
+            if upstream_address.is_empty() { None } else { Some(upstream_address) },
             upstream_routes,
             dispatch_method,
             dispatch_address,
@@ -80,17 +80,22 @@ impl ServiceConfig {
 
     pub fn try_new(
         service_type: &str,
-        upstream_address: &str,
+        upstream_address: Option<&str>,
         upstream_routes: &str,
         dispatch_method: &str,
         dispatch_address: &str,
         extra_params: ExtraServiceParams,
     ) -> Result<Self> {
-        let upstream_addr = upstream_address
-            .to_socket_addrs()
-            .map_err(|e| anyhow!("Failed to resolve upstream address '{}': {}", upstream_address, e))?
-            .next()
-            .ok_or_else(|| anyhow!("No socket address resolved for upstream '{}'", upstream_address))?;
+        let upstream_addr = match upstream_address.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(addr_str) => Some(
+                addr_str
+                    .to_socket_addrs()
+                    .map_err(|e| anyhow!("Failed to resolve upstream address '{}': {}", addr_str, e))?
+                    .next()
+                    .ok_or_else(|| anyhow!("No socket address resolved for upstream '{}'", addr_str))?,
+            ),
+            None => None,
+        };
         let proxy_service =
             new_proxy_service(service_type, dispatch_method, dispatch_address, extra_params)?;
         let service = Arc::new(proxy_service);
@@ -754,7 +759,7 @@ impl ProxyHttp for CompositeServiceProxy {
             Some(*default_addr)
         } else if let Some(handle) = ctx.service_handle {
             let service_config = self.get_service_config(handle);
-            Some(service_config.upstream_addr)
+            service_config.upstream_addr
         } else {
             None
         };
@@ -764,7 +769,7 @@ impl ProxyHttp for CompositeServiceProxy {
             None => {
                 return Err(pingora::Error::explain(
                     ConnectNoRoute,
-                    "No upstream peer available.",
+                    "No matching upstream configured for this request (configure an app route or an explicit default upstream).",
                 ));
             }
         };
@@ -1456,7 +1461,10 @@ impl ProxyHttp for CompositeServiceProxy {
                 let target_str = if let Some(t) = ctx.proxy_context.target_upstream_addr {
                     format!("Upstream: {}", t)
                 } else if let Some(h) = ctx.service_handle {
-                    format!("Upstream: {}", self.get_service_config(h).upstream_addr)
+                    match self.get_service_config(h).upstream_addr {
+                        Some(addr) => format!("Upstream: {}", addr),
+                        None => "Upstream (unmatched)".to_string(),
+                    }
                 } else {
                     "Upstream".to_string()
                 };

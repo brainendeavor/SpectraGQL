@@ -13,7 +13,7 @@ pub use config::{
     LoadBalancingAlgorithm, ServiceTokenConfig, SpectraAdminConfig, SpectraAppConfig, SpectraConfig,
     SpectraConfigStoreConfig, SpectraDispatchConfig, SpectraGqlConfig,
     SpectraIdempotencyConfig, SpectraModeAConfig, SpectraRestConfig, SpectraRouteConfig,
-    SpectraSchedulerConfig, SpectraSubscriptionsConfig, SpectraUpstreamConfig, SpectraWasmConfig,
+    SpectraSubscriptionsConfig, SpectraUpstreamConfig, SpectraWasmConfig,
     UpstreamAccessConfig, UpstreamAccessPolicy,
 };
 pub use config_store::{ConfigStore, ConfigStoreFactory, FileConfigStore, MemoryConfigStore, RedisConfigStore};

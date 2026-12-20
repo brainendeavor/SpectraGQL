@@ -133,7 +133,7 @@ pub fn build_composite_service(spectra_configuration: &SpectraConfig) -> Result<
     );
     let gql_service = ServiceConfig::try_new(
         "gql",
-        effective_cfg.gql_upstream().addr.as_str(),
+        effective_cfg.gql_upstream().map(|u| u.addr.as_str()),
         effective_cfg.gql.paths.as_str(),
         gql_dispatch.method.as_str(),
         gql_dispatch.addr.as_str(),
@@ -143,7 +143,7 @@ pub fn build_composite_service(spectra_configuration: &SpectraConfig) -> Result<
     let rest_dispatch = effective_cfg.rest_dispatch();
     let rest_service = ServiceConfig::try_new(
         "http",
-        effective_cfg.rest_upstream().addr.as_str(),
+        effective_cfg.rest_upstream().map(|u| u.addr.as_str()),
         effective_cfg.rest.paths.as_str(),
         rest_dispatch.method.as_str(),
         rest_dispatch.addr.as_str(),
@@ -175,12 +175,6 @@ pub fn build_composite_service(spectra_configuration: &SpectraConfig) -> Result<
     let traffic_recorder = Arc::new(crate::admin::TrafficRecorder::new(250));
     let worker_registry = Arc::new(crate::admin::WorkerRegistry::default());
 
-    let scheduler_client = if effective_cfg.scheduler.enabled {
-        Some(Arc::new(crate::admin::scheduler::SchedulerClient::new(effective_cfg.scheduler.clone())))
-    } else {
-        None
-    };
-
     let admin_engine = crate::admin::AdminEngine::new(
         effective_cfg.admin.clone(),
         &effective_cfg,
@@ -191,8 +185,7 @@ pub fn build_composite_service(spectra_configuration: &SpectraConfig) -> Result<
     )
     .with_dynamic_state(dynamic_state.clone())
     .with_config_store(config_store.clone())
-    .with_service_tokens(service_token_registry.clone())
-    .with_scheduler(scheduler_client);
+    .with_service_tokens(service_token_registry.clone());
 
     let interceptor_manager = InterceptorManager::from_config_with_tokens(&effective_cfg, service_token_registry)?;
 
