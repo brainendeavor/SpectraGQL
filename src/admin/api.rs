@@ -18,6 +18,8 @@ pub struct AdminStatusResponse {
     #[serde(default = "default_service_name")]
     pub service: String,
     pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_prefix: Option<String>,
     #[serde(default)]
     pub capabilities: Vec<String>,
     pub uptime_seconds: u64,

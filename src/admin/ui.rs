@@ -35,7 +35,6 @@ impl AdminEngine {
             "service": "spectragql",
             "version": env!("CARGO_PKG_VERSION"),
             "status": "api_only",
-            "message": "SpectraGQL's embedded legacy HTML UI has been retired in favor of SpectraConsole.",
             "hint": "Attach SpectraConsole standalone (SPECTRA_TARGETS=gql=http://<host>:8000) or as a /admin sidecar via SPECTRA_CONSOLE_UPSTREAM=http://127.0.0.1:9090 and SPECTRA_CONSOLE_BASE_PATH=/admin.",
             "api_status": "/admin/api/v1/status"
         });

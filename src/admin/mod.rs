@@ -330,9 +330,19 @@ impl AdminEngine {
             .map(|t| !t.trim().is_empty())
             .unwrap_or(false);
 
+        let clean_prefix = {
+            let p = self.config.path_prefix.trim().trim_end_matches('/');
+            if p.is_empty() || p == "/" {
+                "/admin"
+            } else {
+                p
+            }
+        };
+
         let status_resp = AdminStatusResponse {
             service: "spectragql".to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
+            api_prefix: Some(format!("{clean_prefix}/api/v1")),
             capabilities: vec![
                 "routes".to_string(),
                 "schema".to_string(),
@@ -767,6 +777,7 @@ mod tests {
         let status = AdminStatusResponse {
             service: "spectragql".to_string(),
             version: "0.1.0".to_string(),
+            api_prefix: Some("/admin/api/v1".to_string()),
             capabilities: vec!["routes".to_string()],
             uptime_seconds: 120,
             sync_enabled: true,
