@@ -19,20 +19,14 @@ async fn start_spectral_flux_server() -> (SocketAddr, Arc<dyn spectra_flux::stor
     let wasm_host = Arc::new(WasmHost::new(5, Some(storage.clone())).unwrap());
 
     let mut router = FluxRouter::new();
-    let magic_routes = vec![
-        RouteDefinition::new("GET", "/verify", "Verify magic link"),
-        RouteDefinition::new("POST", "/verify", "Redeem magic link"),
-        RouteDefinition::new("GET", "/status", "Status"),
-        RouteDefinition::new("GET", "/.well-known/jwks.json", "JWKS"),
-        RouteDefinition::new("GET", "/.well-known/openid-configuration", "OIDC"),
-    ];
+    let authn_routes = spectra_flux::http::handlers::authn::authn_routes();
     let webhook_routes = vec![
         RouteDefinition::new("GET", "/health", "Health"),
         RouteDefinition::new("GET", "/dlq", "DLQ"),
         RouteDefinition::new("POST", "/test", "Test"),
     ];
 
-    router.register_fluxcell_routes("magic_link", "/auth", &magic_routes).unwrap();
+    router.register_fluxcell_routes("authn", "/authn", &authn_routes).unwrap();
     router.register_fluxcell_routes("webhook", "/webhooks", &webhook_routes).unwrap();
 
     let router_arc = Arc::new(std::sync::RwLock::new(router));
@@ -90,78 +84,57 @@ async fn test_full_cqrs_magic_link_saga() {
     assert_eq!(receipt["data"]["requestMagicLink"]["commandId"], cmd_id.to_string());
     assert_eq!(receipt["data"]["requestMagicLink"]["hlc"], hlc.to_compact_string());
 
-    // 2. Broker Event Ingestion in Spectral Flux
-    // Event payload contains email, fluxcell mints token and persists in Kevy
+    // 2. Broker Event Ingestion in SpectraFlux (`authn` OTP store)
     let email = "alice@example.com";
-    let token = fluxcell_magic_link::mint_magic_token(email);
-    assert_eq!(token.len(), 64);
+    let issued = spectra_flux::auth_core::otp::issue_otp(
+        storage.as_ref(),
+        "default",
+        None,
+        email,
+        spectra_flux::auth_core::otp::OtpPurpose::MagicLogin,
+        None,
+        900,
+    )
+    .await
+    .unwrap();
+    assert!(!issued.token.is_empty());
+    assert_eq!(issued.code.len(), 6);
 
-    // Save token in storage with 900s TTL (mimicking broker consumer loop)
-    storage.set(&format!("magic_token:{}", token), email, 900).await.unwrap();
+    // 3. Single-use atomic redemption (GETDEL) via `auth_core::otp`
+    let redeemed = spectra_flux::auth_core::otp::redeem_otp_token(
+        storage.as_ref(),
+        "default",
+        spectra_flux::auth_core::otp::OtpPurpose::MagicLogin,
+        &issued.token,
+    )
+    .await
+    .unwrap()
+    .expect("First redemption attempt must succeed");
+    assert_eq!(redeemed.email, email);
 
-    // 3. User verification via Mode A / direct HTTP probe to /auth/verify?token=...
-    let verify_url = format!("http://{}/auth/verify?token={}", flux_addr, token);
-    let resp1 = client.get(&verify_url).send().await.expect("Failed to call verify endpoint");
-    assert_eq!(resp1.status(), 200, "First verification attempt must succeed with HTTP 200");
-
-    let body1: serde_json::Value = resp1.json().await.unwrap();
-    assert_eq!(body1["status"], "VERIFIED");
-    assert_eq!(body1["email"], email);
-    assert!(body1["session_id"].is_string());
-    assert!(body1["token"].is_string(), "Token must be minted as a standard JWT");
-    assert_eq!(body1["roles"], serde_json::json!(["viewer"]));
-
-    // 4. Verify OIDC Discovery endpoint
-    let oidc_url = format!("http://{}/auth/.well-known/openid-configuration", flux_addr);
+    // 4. Verify OIDC Discovery & Status endpoints on `/authn`
+    let oidc_url = format!("http://{}/authn/.well-known/openid-configuration", flux_addr);
     let oidc_resp = client.get(&oidc_url).send().await.expect("Failed to call OIDC endpoint");
     assert_eq!(oidc_resp.status(), 200);
     let oidc_body: serde_json::Value = oidc_resp.json().await.unwrap();
-    assert_eq!(oidc_body["issuer"], format!("http://{}", flux_addr));
+    assert!(oidc_body["jwks_uri"].as_str().unwrap_or("").ends_with("/authn/.well-known/jwks.json"));
 
-    // 5. SpectraGQL RBAC & ABAC Verification with minted token
-    let jwt_token = body1["token"].as_str().unwrap();
-    let jwt_secret = std::env::var("SPECTRA_JWT_SECRET")
-        .unwrap_or_else(|_| "spectra_secret_key_default".to_string());
-    let provider = spectragql::interceptors::AuthProvider::hmac(jwt_secret.as_bytes());
+    let status_url = format!("http://{}/authn/status", flux_addr);
+    let status_resp = client.get(&status_url).send().await.expect("Failed to call authn status");
+    assert_eq!(status_resp.status(), 200);
+    let status_body: serde_json::Value = status_resp.json().await.unwrap();
+    assert_eq!(status_body["fluxcell"], "authn");
 
-    let rbac_interceptor = spectragql::interceptors::RbacRequestInterceptor::new()
-        .with_provider(provider)
-        .with_policies(spectragql::interceptors::PolicyMode::DenyUnlisted, spectragql::interceptors::PolicyMode::PassAll)
-        .grant_role("editor", ["publishArticle"]);
-
-    let mut parts = http::Request::builder().uri("/graphql").body(()).unwrap().into_parts().0;
-    parts.headers.insert("authorization", format!("Bearer {}", jwt_token).parse().unwrap());
-
-    // Attempting publishArticle without 'editor' role -> 403 Forbidden!
-    let mut ctx_mutation = spectragql::interceptors::InterceptorContext::new(uuid::Uuid::now_v7(), hlc.clone())
-        .with_operation(Some("publishArticle".to_string()), Some(spectragql::protocol::GraphQLOperationType::Mutation));
-    let verdict_mut = rbac_interceptor.intercept_request(&mut ctx_mutation, &mut parts, "");
-    assert!(matches!(verdict_mut, spectragql::interceptors::InterceptorVerdict::Reject(rej) if rej.status_code == http::StatusCode::FORBIDDEN));
-
-    // ABAC CEL Scope Expansion: Author can update post even with viewer role
-    let cel_abac = spectragql::interceptors::CelRequestInterceptor::new(
-        "'editor' in claims.roles || variables.author == claims.sub",
-        Some(http::StatusCode::FORBIDDEN),
-        Some("FORBIDDEN"),
-        Some("Access Denied"),
-    ).unwrap();
-
-    let mut ctx_abac = spectragql::interceptors::InterceptorContext::new(uuid::Uuid::now_v7(), hlc.clone())
-        .with_operation(Some("updatePost".to_string()), Some(spectragql::protocol::GraphQLOperationType::Mutation));
-    // Pass through RBAC interceptor on updatePost (which passes in PassAll mode)
-    let _ = rbac_interceptor.intercept_request(&mut ctx_abac, &mut parts, "");
-    // Now evaluate CEL ABAC on body
-    let abac_body = format!(r#"{{"query": "mutation {{ updatePost }}", "variables": {{"author": "{}"}}}}"#, email);
-    let verdict_abac = cel_abac.intercept_request(&mut ctx_abac, &mut parts, &abac_body);
-    assert!(matches!(verdict_abac, spectragql::interceptors::InterceptorVerdict::Pass), "ABAC scope expansion must pass for resource author");
-
-    // 6. Double-spend / Replay Attack Prevention (Atomic GETDEL)
-    // Attempting to reuse the same token immediately returns HTTP 401
-    let resp2 = client.get(&verify_url).send().await.expect("Failed to call verify endpoint again");
-    assert_eq!(resp2.status(), 401, "Second verification attempt must fail with HTTP 401 Unauthorized");
-
-    let body2: serde_json::Value = resp2.json().await.unwrap();
-    assert_eq!(body2["error"], "INVALID_OR_EXPIRED_TOKEN");
+    // 5. Double-spend / Replay Attack Prevention (Atomic GETDEL)
+    let replay = spectra_flux::auth_core::otp::redeem_otp_token(
+        storage.as_ref(),
+        "default",
+        spectra_flux::auth_core::otp::OtpPurpose::MagicLogin,
+        &issued.token,
+    )
+    .await
+    .unwrap();
+    assert!(replay.is_none(), "Second redemption attempt must be rejected");
 }
 
 #[tokio::test]

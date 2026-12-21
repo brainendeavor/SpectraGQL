@@ -224,7 +224,7 @@ kind = "deploy_auth"
 # stage = "request"
 # type = "rbac"
 # jwks_url = "https://clerk.myapp.com/.well-known/jwks.json"
-# # Or use symmetric HS256 (e.g. paired with SpectraFlux magic-link) via env var:
+# # Or use symmetric HS256 (e.g. paired with SpectraFlux authn) via env var:
 # # secret = "env:SPECTRA_JWT_SECRET"
 # mutations_default = "audit_only" # "audit_only", "deny_unlisted", "allow_authenticated", "pass_all"
 # queries_default = "pass_all"

@@ -30,7 +30,7 @@ flowchart LR
 SpectraGQL supports **four edge AuthN mechanisms** plus dedicated **control-plane AuthN** (deployment and admin APIs).
 
 > [!NOTE]
-> **Scope of Edge AuthN:** SpectraGQL performs **stateless token verification** at the edge. It does not host OAuth2/OIDC login flows, issue user passwords, or manage browser session cookies—user login and token issuance are handled by your external OIDC Identity Provider (Clerk, Auth0, Keycloak, Cognito, Supabase) or by **SpectraFlux** (e.g., the built-in `magic-link` Fluxcell). Mutual TLS (mTLS) client certificates and WebSocket `connection_init` auth enforcement are not currently implemented.
+> **Scope of Edge AuthN:** SpectraGQL performs **stateless token verification** at the edge. It does not host OAuth2/OIDC login flows, issue user passwords, or manage browser session cookies—user login and token issuance are handled by your external OIDC Identity Provider (Clerk, Auth0, Keycloak, Cognito, Supabase) or by **SpectraFlux** (the built-in `authn` Fluxcell). Mutual TLS (mTLS) client certificates and WebSocket `connection_init` auth enforcement are not currently implemented.
 
 ### 2.1 External OIDC / Remote JWKS (`RS256`, `EdDSA` / `Ed25519`)
 Configure `jwks_url` on an `rbac` (or `auth`) interceptor to verify asymmetric JWTs issued by any OIDC-compliant provider:
@@ -70,14 +70,14 @@ interceptors = ["rbac_guard"]
 | **Clerk** | `"sub"` | `"org_id"` | `"org_role"` (or custom `"roles"`) | `"org_permissions"` |
 | **Auth0** | `"sub"` | `"org_id"` | `"https://your-app.com/roles"` | `"permissions"` |
 | **Keycloak** | `"sub"` | `"tenant_id"` | `"realm_access.roles"` | `"scope"` |
-| **SpectraFlux `magic-link`** | `"sub"` | `"org_id"` | `"roles"` | `"permissions"` |
+| **SpectraFlux `authn`** | `"sub"` | `"org_id"` | `"roles"` | `"permissions"` |
 
 Both `roles_path` and `permissions_path` accept either a JSON array of strings (`["admin", "editor"]`) or a comma/whitespace-delimited string (`"admin,editor"`).
 
 ---
 
-### 2.2 Symmetric HMAC (`HS256`) JWTs (Pairing with SpectraFlux `magic-link`)
-For self-contained deployments using SpectraFlux's built-in `magic-link` Fluxcell (or any internal `HS256` token issuer), configure `secret` instead of `jwks_url`. Use the `env:` prefix to load the shared secret from an environment variable rather than committing it to `spectra.toml`:
+### 2.2 Symmetric HMAC (`HS256`) JWTs (Pairing with SpectraFlux `authn` in HS256 Mode)
+For self-contained deployments using SpectraFlux's built-in `authn` Fluxcell in symmetric `HS256` mode (or any internal `HS256` token issuer), configure `secret` instead of `jwks_url`. Use the `env:` prefix to load the shared secret from an environment variable rather than committing it to `spectra.toml`:
 
 ```toml
 [interceptors.rbac_guard]
