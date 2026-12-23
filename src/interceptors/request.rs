@@ -221,11 +221,14 @@ impl RequestInterceptor for DeployAuthInterceptor {
         let expected = match &self.deploy_token {
             Some(token) if !token.trim().is_empty() => token,
             _ => {
-                return InterceptorVerdict::Reject(InterceptorRejection::new(
-                    http::StatusCode::UNAUTHORIZED,
-                    "DEPLOY_UNAUTHORIZED",
-                    "Deployment authorization token is not configured on the gateway (set SPECTRA_DEPLOY_TOKEN or deploy_token in spectra.toml)",
-                ));
+                return InterceptorVerdict::Reject(
+                    InterceptorRejection::new(
+                        http::StatusCode::UNAUTHORIZED,
+                        "DEPLOY_UNAUTHORIZED",
+                        "Deployment authorization token is not configured on the gateway (set SPECTRA_DEPLOY_TOKEN or deploy_token in spectra.toml)",
+                    )
+                    .with_diagnostic(&crate::core::error_codes::GQL_CFG_0003),
+                );
             }
         };
 
@@ -244,11 +247,14 @@ impl RequestInterceptor for DeployAuthInterceptor {
         match auth_header {
             Some(provided) if constant_time_eq(provided.trim().as_bytes(), expected.trim().as_bytes()) => {}
             _ => {
-                return InterceptorVerdict::Reject(InterceptorRejection::new(
-                    http::StatusCode::UNAUTHORIZED,
-                    "DEPLOY_UNAUTHORIZED",
-                    "Invalid or missing deployment authorization token",
-                ));
+                return InterceptorVerdict::Reject(
+                    InterceptorRejection::new(
+                        http::StatusCode::UNAUTHORIZED,
+                        "DEPLOY_UNAUTHORIZED",
+                        "Invalid or missing deployment authorization token",
+                    )
+                    .with_diagnostic(&crate::core::error_codes::GQL_CFG_0003),
+                );
             }
         }
 

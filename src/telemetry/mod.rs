@@ -72,7 +72,13 @@ pub fn find_dispatch_handler_by_method(
     if webhook::WebhookDispatch::supports_dispatch_method(method) {
         return Ok(webhook::WebhookDispatch::new(endpoint).into());
     }
-    bail!("Unsupported dispatch method: {}", method)
+    bail!(
+        "{}",
+        crate::core::error_codes::GQL_CFG_0007.format_log(format!(
+            "Unsupported dispatch method: {}",
+            method
+        ))
+    )
 }
 
 #[enum_dispatch]

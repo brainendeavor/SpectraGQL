@@ -144,13 +144,26 @@ pub enum InterceptorVerdict {
 }
 
 /// Rejection returned when an interceptor blocks an inbound request or outbound response.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct InterceptorRejection {
     pub status_code: http::StatusCode,
     pub code: String,
     pub message: String,
     pub details: Option<serde_json::Value>,
+    pub diagnostic: Option<&'static crate::core::error_codes::DiagnosticDef>,
 }
+
+impl PartialEq for InterceptorRejection {
+    fn eq(&self, other: &Self) -> bool {
+        self.status_code == other.status_code
+            && self.code == other.code
+            && self.message == other.message
+            && self.details == other.details
+            && self.diagnostic.map(|d| d.code) == other.diagnostic.map(|d| d.code)
+    }
+}
+
+impl Eq for InterceptorRejection {}
 
 impl InterceptorRejection {
     pub fn new(status_code: http::StatusCode, code: impl Into<String>, message: impl Into<String>) -> Self {
@@ -159,6 +172,7 @@ impl InterceptorRejection {
             code: code.into(),
             message: message.into(),
             details: None,
+            diagnostic: None,
         }
     }
 
@@ -167,10 +181,49 @@ impl InterceptorRejection {
         self
     }
 
+    pub fn with_diagnostic(
+        mut self,
+        diagnostic: &'static crate::core::error_codes::DiagnosticDef,
+    ) -> Self {
+        self.diagnostic = Some(diagnostic);
+        self
+    }
+
     /// Renders a GraphQL error response JSON string matching the standard GraphQL spec:
     /// `{"errors": [{"message": "...", "extensions": {"code": "..."}}]}`
     pub fn to_graphql_response(&self) -> String {
         crate::protocol::GraphQLErrorResponse::from(self).to_json_string()
+    }
+
+    /// Renders a GraphQL error response enriched with UUIDv7 `trace_id`, `hlc`, and
+    /// `spectra.diagnostic/v1` metadata when a catalog diagnostic code is attached.
+    pub fn to_graphql_response_with_trace(&self, trace_id: &str, hlc: &str) -> String {
+        let mut err = crate::protocol::GraphQLError::new(&self.message)
+            .with_code(&self.code)
+            .with_extension("trace_id", serde_json::Value::String(trace_id.to_string()))
+            .with_extension("hlc", serde_json::Value::String(hlc.to_string()));
+        if let Some(details) = &self.details {
+            err = err.with_extension("details", details.clone());
+        }
+        if let Some(def) = self.diagnostic {
+            let mut env = def
+                .envelope(&self.message)
+                .with_http_status(self.status_code.as_u16())
+                .with_trace_id(trace_id)
+                .with_hlc(hlc);
+            if let Some(details) = &self.details {
+                env = env.with_context(details.clone());
+            }
+            err = err
+                .with_extension(
+                    "schema",
+                    serde_json::Value::String(
+                        crate::core::error_codes::DIAGNOSTIC_ENVELOPE_SCHEMA.to_string(),
+                    ),
+                )
+                .with_extension("diagnostic", env.to_diagnostic_value());
+        }
+        crate::protocol::GraphQLErrorResponse::single(err).to_json_string()
     }
 }
 

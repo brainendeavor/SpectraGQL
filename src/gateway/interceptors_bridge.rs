@@ -113,20 +113,30 @@ impl CompositeServiceProxy {
                 if let Some(key) = ctx.proxy_context.idempotency_key.take() {
                     self.idempotency_engine.remove(&key).await;
                 }
-                let err_body = rejection.to_graphql_response();
+                let trace_id = ctx.proxy_context.request_id.to_string();
+                let hlc = ctx.proxy_context.hlc.to_compact_string();
+                let err_body = rejection.to_graphql_response_with_trace(&trace_id, &hlc);
                 let mut header = pingora::http::ResponseHeader::build(
                     rejection.status_code.as_u16(),
                     None,
                 )?;
                 let _ = header.insert_header("content-type", "application/json");
+                let _ = header.insert_header(REQUEST_ID_HEADER, &trace_id);
                 let _ = header.insert_header(
-                    REQUEST_ID_HEADER,
-                    ctx.proxy_context.request_id.to_string(),
+                    crate::core::error_codes::HEADER_TRACE_ID,
+                    &trace_id,
                 );
-                let _ = header.insert_header(
-                    "x-spectra-hlc",
-                    ctx.proxy_context.hlc.to_compact_string(),
-                );
+                let _ = header.insert_header("x-spectra-hlc", &hlc);
+                if let Some(def) = rejection.diagnostic {
+                    let _ = header.insert_header(
+                        crate::core::error_codes::HEADER_DIAGNOSTIC_SCHEMA,
+                        crate::core::error_codes::DIAGNOSTIC_ENVELOPE_SCHEMA,
+                    );
+                    let _ = header.insert_header(
+                        crate::core::error_codes::HEADER_ERROR_CODE,
+                        def.code,
+                    );
+                }
 
                 let err_bytes = bytes::Bytes::from(err_body);
                 let _ = header.insert_header("content-length", err_bytes.len().to_string());

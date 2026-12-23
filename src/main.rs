@@ -44,7 +44,13 @@ fn main() -> Result<()> {
     let spectra_configuration = match SpectraConfig::new() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("CRITICAL: SpectraConfig::new failed: {e:?}");
+            let err_str = e.to_string();
+            let formatted = if err_str.contains("not found") || err_str.contains("Permission denied") || err_str.contains("No such file") {
+                spectragql::core::error_codes::GQL_CFG_0004.format_log(&e)
+            } else {
+                spectragql::core::error_codes::GQL_CFG_0005.format_log(&e)
+            };
+            eprintln!("CRITICAL: {formatted}");
             return Err(e.into());
         }
     };

@@ -1121,18 +1121,25 @@ impl ProxyHttp for CompositeServiceProxy {
                         if !route.enabled {
                             let op_name = request_info.gql.as_ref().and_then(|g| g.operation_name.clone());
                             let err_msg = format!("Operation '{}' is disabled by gateway policy", route.operation);
+                            let trace_id = ctx.proxy_context.request_id.to_string();
+                            let hlc = ctx.proxy_context.hlc.to_compact_string();
                             let err_json = serde_json::json!({
                                 "errors": [{
                                     "message": err_msg,
                                     "extensions": {
                                         "code": "ROUTE_DISABLED",
                                         "operation": route.operation,
+                                        "trace_id": trace_id,
+                                        "hlc": hlc,
                                     }
                                 }]
                             });
                             let err_bytes = bytes::Bytes::from(err_json.to_string());
                             let mut header = pingora::http::ResponseHeader::build(403, None)?;
                             let _ = header.insert_header("content-type", "application/json");
+                            let _ = header.insert_header(REQUEST_ID_HEADER, &trace_id);
+                            let _ = header.insert_header(crate::core::error_codes::HEADER_TRACE_ID, &trace_id);
+                            let _ = header.insert_header("x-spectra-hlc", &hlc);
                             let _ = header.insert_header("content-length", err_bytes.len().to_string());
                             if let Err(e) = session.write_response_header(Box::new(header), false).await {
                                 log::debug!("Client disconnected before disabled route header write: {}", e);

@@ -190,6 +190,16 @@ impl AdminEngine {
             }
         }
 
+        if path.starts_with("/admin/admin/") || path == "/admin/admin" {
+            let env = crate::core::error_codes::GQL_CFG_0008
+                .envelope(format!(
+                    "Duplicate '/admin' path prefix detected ('{}'); check SPECTRA_ADMIN_URL",
+                    path
+                ))
+                .with_context(serde_json::json!({ "path": path }));
+            return self.respond_diagnostic(session, &env).await;
+        }
+
         if let Some((route, params)) = self.router.match_route(&method, &path) {
             // Central fail-closed auth gate for all Admin API endpoints (reads and writes).
             // Static UI shells and Status (which reports `auth_required` to the UI) remain reachable.
@@ -215,8 +225,10 @@ impl AdminEngine {
                 } else {
                     "Admin API rejected unauthenticated non-loopback request because SPECTRA_ADMIN_TOKEN is not configured"
                 };
-                let err = err_def.json_body("Unauthorized", msg, None);
-                return self.respond_json(session, 401, &err).await;
+                let env = err_def
+                    .envelope(msg)
+                    .with_context(serde_json::json!({ "path": path }));
+                return self.respond_diagnostic(session, &env).await;
             }
 
             match route {
@@ -616,17 +628,56 @@ impl AdminEngine {
         self.respond_json(session, 404, &body).await
     }
 
+    pub(crate) async fn respond_diagnostic(
+        &self,
+        session: &mut Session,
+        envelope: &crate::core::error_codes::DiagnosticEnvelope,
+    ) -> pingora::Result<bool> {
+        let trace_id = crate::core::clock::HlcClock::global().now_uuidv7().0.to_string();
+        let with_trace = envelope.clone().with_trace_id(trace_id.clone());
+        let body_bytes = serde_json::to_vec(&with_trace.to_json()).unwrap_or_else(|_| b"{}".to_vec());
+        let mut header = ResponseHeader::build(with_trace.http_status(), None)?;
+        let _ = header.insert_header("content-type", "application/json");
+        let _ = header.insert_header("content-length", body_bytes.len().to_string());
+        let _ = header.insert_header("cache-control", "no-store");
+        let _ = header.insert_header(
+            crate::core::error_codes::HEADER_DIAGNOSTIC_SCHEMA,
+            crate::core::error_codes::DIAGNOSTIC_ENVELOPE_SCHEMA,
+        );
+        let _ = header.insert_header(
+            crate::core::error_codes::HEADER_ERROR_CODE,
+            with_trace.code(),
+        );
+        let _ = header.insert_header(crate::core::error_codes::HEADER_TRACE_ID, &trace_id);
+
+        if let Err(e) = session.write_response_header(Box::new(header), false).await {
+            log::debug!("Client disconnected before admin diagnostic header write: {}", e);
+            return Ok(true);
+        }
+
+        if let Err(e) = session
+            .write_response_body(Some(bytes::Bytes::from(body_bytes)), true)
+            .await
+        {
+            log::debug!("Client disconnected before admin diagnostic body write: {}", e);
+            return Ok(true);
+        }
+        Ok(true)
+    }
+
     async fn respond_json<T: serde::Serialize>(
         &self,
         session: &mut Session,
         status: u16,
         data: &T,
     ) -> pingora::Result<bool> {
+        let trace_id = crate::core::clock::HlcClock::global().now_uuidv7().0.to_string();
         let body_bytes = serde_json::to_vec(data).unwrap_or_else(|_| b"{}".to_vec());
         let mut header = ResponseHeader::build(status, None)?;
         let _ = header.insert_header("content-type", "application/json");
         let _ = header.insert_header("content-length", body_bytes.len().to_string());
         let _ = header.insert_header("cache-control", "no-store");
+        let _ = header.insert_header(crate::core::error_codes::HEADER_TRACE_ID, trace_id);
 
         if let Err(e) = session.write_response_header(Box::new(header), false).await {
             log::debug!("Client disconnected before admin response header write: {}", e);

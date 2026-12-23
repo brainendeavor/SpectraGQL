@@ -120,11 +120,10 @@ impl AdminEngine {
 
     pub(crate) async fn handle_config_update(&self, session: &mut Session) -> pingora::Result<bool> {
         if !self.is_write_authorized(session) {
-            let body = serde_json::json!({
-                "error": "Unauthorized",
-                "message": "Missing or invalid admin authorization token (set SPECTRA_ADMIN_TOKEN or provide valid Authorization: Bearer <token>)"
-            });
-            return self.respond_json(session, 401, &body).await;
+            let env = crate::core::error_codes::GQL_CFG_0001.envelope(
+                "Missing or invalid admin authorization token (set SPECTRA_ADMIN_TOKEN or provide valid Authorization: Bearer <token>)",
+            );
+            return self.respond_diagnostic(session, &env).await;
         }
 
         let mut body_bytes = Vec::new();
@@ -152,11 +151,10 @@ impl AdminEngine {
         let parsed_cfg = match SpectraConfig::from_toml_str(&content) {
             Ok(cfg) => cfg,
             Err(e) => {
-                let body = serde_json::json!({
-                    "error": "Invalid Configuration",
-                    "message": format!("Configuration parsing error: {}", e)
-                });
-                return self.respond_json(session, 400, &body).await;
+                let env = crate::core::error_codes::GQL_CFG_0005
+                    .envelope(format!("Configuration parsing error: {}", e))
+                    .with_http_status(400);
+                return self.respond_diagnostic(session, &env).await;
             }
         };
 
@@ -247,11 +245,10 @@ impl AdminEngine {
 
     pub(crate) async fn handle_config_reload(&self, session: &mut Session) -> pingora::Result<bool> {
         if !self.is_write_authorized(session) {
-            let body = serde_json::json!({
-                "error": "Unauthorized",
-                "message": "Missing or invalid admin authorization token (set SPECTRA_ADMIN_TOKEN or provide valid Authorization: Bearer <token>)"
-            });
-            return self.respond_json(session, 401, &body).await;
+            let env = crate::core::error_codes::GQL_CFG_0001.envelope(
+                "Missing or invalid admin authorization token (set SPECTRA_ADMIN_TOKEN or provide valid Authorization: Bearer <token>)",
+            );
+            return self.respond_diagnostic(session, &env).await;
         }
 
         let store = match &self.config_store {
@@ -366,11 +363,10 @@ impl AdminEngine {
 
     pub(crate) async fn handle_dns_rescan(&self, session: &mut Session) -> pingora::Result<bool> {
         if !self.is_write_authorized(session) {
-            let body = serde_json::json!({
-                "error": "Unauthorized",
-                "message": "Missing or invalid admin authorization token (set SPECTRA_ADMIN_TOKEN or provide valid Authorization: Bearer <token>)"
-            });
-            return self.respond_json(session, 401, &body).await;
+            let env = crate::core::error_codes::GQL_CFG_0001.envelope(
+                "Missing or invalid admin authorization token (set SPECTRA_ADMIN_TOKEN or provide valid Authorization: Bearer <token>)",
+            );
+            return self.respond_diagnostic(session, &env).await;
         }
 
         let resp = if let Some(dynamic_state) = &self.dynamic_state {
@@ -385,11 +381,10 @@ impl AdminEngine {
                 Ok(res) => res,
                 Err(e) => {
                     log::error!("DNS rescan failed: {}", e);
-                    let body = serde_json::json!({
-                        "error": "DNS Rescan Failed",
-                        "message": format!("DNS rescan encountered an error: {}", e)
-                    });
-                    return self.respond_json(session, 500, &body).await;
+                    let env = crate::core::error_codes::GQL_CFG_0006
+                        .envelope(format!("DNS rescan encountered an error: {}", e))
+                        .with_http_status(502);
+                    return self.respond_diagnostic(session, &env).await;
                 }
             }
         } else {
