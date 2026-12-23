@@ -22,6 +22,14 @@ pub struct RequestInfo {
     /// Optional resolved topic override (e.g. multi-app prefixed topic) honored by all sinks.
     #[serde(skip)]
     pub topic_override: Option<String>,
+    #[serde(skip)]
+    pub verified_user_id: Option<String>,
+    #[serde(skip)]
+    pub verified_tenant_id: Option<String>,
+    #[serde(skip)]
+    pub verified_roles: Vec<String>,
+    #[serde(skip)]
+    pub verified_app_id: Option<String>,
 }
 
 impl RequestInfo {
@@ -39,6 +47,10 @@ impl RequestInfo {
             payload_type: PayloadType::Request,
             version: REQUEST_INFO_VERSION,
             topic_override: None,
+            verified_user_id: None,
+            verified_tenant_id: None,
+            verified_roles: Vec::new(),
+            verified_app_id: None,
         }
     }
 

@@ -1056,6 +1056,31 @@ impl ProxyHttp for CompositeServiceProxy {
                     return Ok(true);
                 }
 
+                // V11: Propagate verified edge claims onto request_info so Mode B CloudEvents carry verified identity
+                request_info.verified_app_id = Some(ctx.proxy_context.app_id.clone());
+                if let Some(ref claims) = ctx.proxy_context.claims {
+                    request_info.verified_user_id = claims.subject.clone();
+                    request_info.verified_tenant_id = claims.tenant_id.clone();
+                    request_info.verified_roles = claims.roles.clone();
+                } else {
+                    let req_path = session.req_header().uri.path();
+                    let is_rest_write = request_info.gql.is_none()
+                        && matches!(
+                            session.req_header().method,
+                            http::Method::POST | http::Method::PUT | http::Method::PATCH | http::Method::DELETE
+                        )
+                        && !req_path.starts_with("/authn")
+                        && !req_path.starts_with("/auth/");
+                    if is_rest_write {
+                        crate::admin::security_detections::SecurityDetectionRegistry::global()
+                            .record_unauthenticated_rest_write(
+                                session.req_header().method.as_str(),
+                                req_path,
+                            );
+                    }
+                }
+                ctx.proxy_context.request_info = Some(request_info.clone());
+
                 // Tier 1 Zero-Touch Causal Fingerprinting: off-hot-path, non-blocking enqueue to SpectraPG
                 if let (Some(correlator), Some(gql)) = (&self.pg_correlator, request_info.gql.as_ref()) {
                     correlator.try_enqueue_graphql(

@@ -27,6 +27,14 @@ pub struct CloudEvent<T = serde_json::Value> {
     // Backwards compatibility with consumers expecting requestId at root
     #[serde(rename = "requestId", default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spectrauserid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spectratenantid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spectrauserroles: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spectraapp: Option<String>,
 }
 
 impl<T> CloudEvent<T> {
@@ -51,6 +59,10 @@ impl<T> CloudEvent<T> {
             operation,
             data,
             request_id: Some(id_str),
+            spectrauserid: None,
+            spectratenantid: None,
+            spectrauserroles: None,
+            spectraapp: None,
         }
     }
 }
@@ -99,6 +111,12 @@ impl CloudEvent<serde_json::Value> {
             serde_json::Value::Null
         };
 
+        let roles_csv = if request_info.verified_roles.is_empty() {
+            None
+        } else {
+            Some(request_info.verified_roles.join(","))
+        };
+
         Self {
             specversion: CLOUDEVENTS_SPEC_VERSION.to_string(),
             id: id_str.clone(),
@@ -110,6 +128,10 @@ impl CloudEvent<serde_json::Value> {
             operation: Some(op_name.to_string()),
             data: Some(data),
             request_id: Some(id_str),
+            spectrauserid: request_info.verified_user_id.clone(),
+            spectratenantid: request_info.verified_tenant_id.clone(),
+            spectrauserroles: roles_csv,
+            spectraapp: request_info.verified_app_id.clone(),
         }
     }
 
@@ -128,6 +150,22 @@ impl CloudEvent<serde_json::Value> {
         }
         if let Some(op) = &self.operation {
             headers.push(("ce-operation", op.clone()));
+        }
+        if let Some(uid) = &self.spectrauserid {
+            headers.push(("ce-spectrauserid", uid.clone()));
+            headers.push(("x-user-id", uid.clone()));
+        }
+        if let Some(tid) = &self.spectratenantid {
+            headers.push(("ce-spectratenantid", tid.clone()));
+            headers.push(("x-tenant-id", tid.clone()));
+        }
+        if let Some(roles) = &self.spectrauserroles {
+            headers.push(("ce-spectrauserroles", roles.clone()));
+            headers.push(("x-user-roles", roles.clone()));
+        }
+        if let Some(app) = &self.spectraapp {
+            headers.push(("ce-spectraapp", app.clone()));
+            headers.push(("x-spectra-app", app.clone()));
         }
         headers
     }
@@ -208,5 +246,30 @@ mod tests {
         let ce2 = CloudEvent::from_request_info(&info2);
         assert_eq!(ce2.operation.as_deref(), Some("unknown"));
         assert_eq!(ce2.r#type, "io.spectragql.command.unknown");
+    }
+
+    #[test]
+    fn test_v11_mode_b_cloudevent_propagates_verified_identity_headers() {
+        let (request_id, hlc) = HlcClock::global().now_uuidv7();
+        let req = Request::builder().uri("/graphql").method("POST").body(()).unwrap();
+        let (parts, _) = req.into_parts();
+        let mut info = RequestInfo::new(request_id, hlc, parts);
+        info.verified_user_id = Some("usr_verified_42".to_string());
+        info.verified_tenant_id = Some("org_acme".to_string());
+        info.verified_roles = vec!["editor".to_string(), "member".to_string()];
+        info.verified_app_id = Some("example_app".to_string());
+
+        let ce = CloudEvent::from_request_info(&info);
+        assert_eq!(ce.spectrauserid.as_deref(), Some("usr_verified_42"));
+        assert_eq!(ce.spectratenantid.as_deref(), Some("org_acme"));
+        assert_eq!(ce.spectrauserroles.as_deref(), Some("editor,member"));
+        assert_eq!(ce.spectraapp.as_deref(), Some("example_app"));
+
+        let hdrs = ce.binary_headers();
+        assert!(hdrs.iter().any(|(k, v)| *k == "ce-spectrauserid" && v == "usr_verified_42"));
+        assert!(hdrs.iter().any(|(k, v)| *k == "x-user-id" && v == "usr_verified_42"));
+        assert!(hdrs.iter().any(|(k, v)| *k == "x-tenant-id" && v == "org_acme"));
+        assert!(hdrs.iter().any(|(k, v)| *k == "x-user-roles" && v == "editor,member"));
+        assert!(hdrs.iter().any(|(k, v)| *k == "x-spectra-app" && v == "example_app"));
     }
 }

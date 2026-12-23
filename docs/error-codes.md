@@ -29,6 +29,14 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 | [`GQL-DEP-0001`](#gql-dep-0001) | `dep` | `error` | `warning` | HTTP 403 (Deploy Killswitch) | Remote Fluxcell Deployment Locked Down |
 | [`GQL-SEC-0001`](#gql-sec-0001) | `sec` | `error` | `critical` | HTTP 500 (Response Guard) | Sensitive Response Data Leak Prevented |
 | [`GQL-SEC-0002`](#gql-sec-0002) | `sec` | `error` | `error` | HTTP 403 (CEL/ABAC Policy) | Edge Policy Interceptor Rejected Request |
+| [`GQL-SEC-0003`](#gql-sec-0003) | `sec` | `alert` | `error` | Edge Security Detection (V1) | Spoofed Client Identity Header Stripped |
+| [`GQL-SEC-0004`](#gql-sec-0004) | `sec` | `alert` | `error` | Edge Security Detection (V2) | JWT Issuer, Audience, or App ID Mismatch |
+| [`GQL-SEC-0005`](#gql-sec-0005) | `sec` | `alert` | `warning` | Edge Security Detection (V4) | Concurrent Multi-IP JWT Session Reuse Detected |
+| [`GQL-SEC-0006`](#gql-sec-0006) | `sec` | `alert` | `error` | Edge Security Detection (V6) | Unauthenticated REST Write Passed Edge Pipeline |
+| [`GQL-SEC-0007`](#gql-sec-0007) | `sec` | `alert` | `warning` | Edge Security Detection (V7) | Unknown JWKS Key ID (kid) Verification Failure |
+| [`GQL-SEC-0008`](#gql-sec-0008) | `sec` | `alert` | `error` | Control-Plane Security Detection (V10) | Unauthorized Admin API or CIDR Denial Detected |
+| [`GQL-SEC-0009`](#gql-sec-0009) | `sec` | `alert` | `warning` | Subscription Security Detection (V11) | Unauthenticated WebSocket Subscription Attempt |
+| [`GQL-SEC-0010`](#gql-sec-0010) | `sec` | `alert` | `warning` | Mode B Security Detection (V11) | Unauthenticated Mode B Async Mutation Dispatched |
 | [`GQL-ALT-0001`](#gql-alt-0001) | `alt` | `alert` | `critical` | Event Sink Alert (Consumer Lag) | Broker Consumer Group Stalled (High Pending Lag) |
 | [`GQL-ALT-0002`](#gql-alt-0002) | `alt` | `alert` | `warning` | Event Sink Alert (Redeliveries) | Broker Consumer Redelivery Storm Detected |
 | [`GQL-ALT-0003`](#gql-alt-0003) | `alt` | `alert` | `warning` | Worker Registry Alert (Heartbeat) | Registered Worker Heartbeat Offline |
@@ -519,6 +527,183 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 **Verification:** Confirm compliant requests pass the CEL interceptor with HTTP 200.
 
 **Related:** [`GQL-AUTH-0001`](https://fullspectra.io/x/err/GQL-AUTH-0001), [`GQL-AUTH-0002`](https://fullspectra.io/x/err/GQL-AUTH-0002)
+
+---
+
+<a id="gql-sec-0003"></a>
+
+### `GQL-SEC-0003` — Spoofed Client Identity Header Stripped
+
+- **Domain:** `sec` | **Kind:** `alert` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `N/A` | **Stage:** Edge Security Detection (V1)
+- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0003
+
+**Nature:** An incoming client request arrived already containing x-user-id, x-tenant-id, or x-user-roles headers. SpectraGQL stripped them prior to authentication.
+
+**Common Causes:**
+- A malicious client attempted to spoof downstream identity headers at the gateway edge.
+- A misconfigured reverse proxy forwarded internal identity headers from an untrusted hop.
+
+**Remediation:**
+- Inspect recent alerts in GET /admin/api/v1/security/detections to identify the source URI and pattern.
+- Enable [upstreams.<name>.access] attestation = true with SPECTRA_ATTESTATION_SECRET for defense-in-depth.
+
+**Verification:** Confirm spoofed_identity_headers stops incrementing and no upstream accepts unattested direct traffic.
+
+**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/x/err/GQL-AUTH-0001), [`GQL-SEC-0002`](https://fullspectra.io/x/err/GQL-SEC-0002)
+
+---
+
+<a id="gql-sec-0004"></a>
+
+### `GQL-SEC-0004` — JWT Issuer, Audience, or App ID Mismatch
+
+- **Domain:** `sec` | **Kind:** `alert` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `HTTP 401` | **Stage:** Edge Security Detection (V2)
+- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0004
+
+**Nature:** A cryptographically valid JWT failed native issuer (iss), audience (aud), or app_id enforcement in RbacRequestInterceptor.
+
+**Common Causes:**
+- A token minted for one application or environment was replayed against another app sharing a JWKS endpoint.
+- Issuer or audience configuration in spectra.toml does not match the Identity Provider.
+
+**Remediation:**
+- Use per-app JWKS URLs (/authn/apps/<app>/.well-known/jwks.json) alongside issuer, audience, and enforce_app_id = true.
+
+**Verification:** Authenticate with a token issued for the target app and confirm HTTP 200 without GQL-SEC-0004 alerts.
+
+**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/x/err/GQL-AUTH-0001), [`GQL-SEC-0007`](https://fullspectra.io/x/err/GQL-SEC-0007)
+
+---
+
+<a id="gql-sec-0005"></a>
+
+### `GQL-SEC-0005` — Concurrent Multi-IP JWT Session Reuse Detected
+
+- **Domain:** `sec` | **Kind:** `alert` | **Severity:** `warning` | **Retryable:** `false` | **HTTP Status:** `N/A` | **Stage:** Edge Security Detection (V4)
+- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0005
+
+**Nature:** The same JWT session identifier (sid) was observed across multiple distinct client IP addresses within the L1 tracker window.
+
+**Common Causes:**
+- A stolen Bearer access token is being replayed from another network.
+- A legitimate mobile client switched networks (Wi-Fi to cellular) mid-session.
+
+**Remediation:**
+- Correlate the sid_prefix with SpectraFlux session logs and revoke sessions if suspicious.
+- Keep access_ttl_secs short (5-15 minutes).
+
+**Verification:** Confirm unauthorized IPs cease accessing the gateway after token expiry or session revocation.
+
+**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/x/err/GQL-AUTH-0001)
+
+---
+
+<a id="gql-sec-0006"></a>
+
+### `GQL-SEC-0006` — Unauthenticated REST Write Passed Edge Pipeline
+
+- **Domain:** `sec` | **Kind:** `alert` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `N/A` | **Stage:** Edge Security Detection (V6)
+- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0006
+
+**Nature:** A non-/authn REST write request (POST, PUT, PATCH, or DELETE) passed through SpectraGQL without verified authentication claims under permissive queries_default.
+
+**Common Causes:**
+- Global [gql].interceptors ran on a REST route with queries_default = 'pass_all' and no upstream Zero-Trust policy.
+
+**Remediation:**
+- Add [upstreams.<name>.access] require_auth = true on non-public REST upstreams.
+
+**Verification:** Send an unauthenticated POST to the protected REST path and confirm HTTP 401.
+
+**Related:** [`GQL-AUTH-0002`](https://fullspectra.io/x/err/GQL-AUTH-0002), [`GQL-AUTH-0003`](https://fullspectra.io/x/err/GQL-AUTH-0003)
+
+---
+
+<a id="gql-sec-0007"></a>
+
+### `GQL-SEC-0007` — Unknown JWKS Key ID (kid) Verification Failure
+
+- **Domain:** `sec` | **Kind:** `alert` | **Severity:** `warning` | **Retryable:** `true` | **HTTP Status:** `HTTP 401` | **Stage:** Edge Security Detection (V7)
+- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0007
+
+**Nature:** A Bearer JWT referenced a key ID (kid) not present in SpectraGQL's cached JWKS set, triggering a rate-limited on-demand refresh.
+
+**Common Causes:**
+- The Identity Provider rotated signing keys and SpectraGQL had not yet polled the new JWKS.
+- An attacker presented a forged JWT with an arbitrary kid.
+
+**Remediation:**
+- Verify active signing keys on the IdP / SpectraFlux and click Flush JWKS Cache in SpectraConsole Security Hub.
+
+**Verification:** Confirm active_kids in GET /admin/api/v1/security/detections matches the IdP's current JWKS.
+
+**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/x/err/GQL-AUTH-0001), [`GQL-SEC-0004`](https://fullspectra.io/x/err/GQL-SEC-0004)
+
+---
+
+<a id="gql-sec-0008"></a>
+
+### `GQL-SEC-0008` — Unauthorized Admin API or CIDR Denial Detected
+
+- **Domain:** `sec` | **Kind:** `alert` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `HTTP 401` | **Stage:** Control-Plane Security Detection (V10)
+- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0008
+
+**Nature:** SpectraGQL rejected an administrative API request due to an invalid/missing SPECTRA_ADMIN_TOKEN (401) or disallowed client IP CIDR (403).
+
+**Common Causes:**
+- SpectraConsole or CI/CD sent a stale or missing SPECTRA_ADMIN_TOKEN.
+- An unauthorized host probed the /admin control plane.
+
+**Remediation:**
+- Confirm SPECTRA_ADMIN_TOKEN matches between SpectraGQL and SpectraConsole.
+- Ensure /admin is never exposed on public ingress and inspect client_ip in GET /admin/api/v1/security/detections.
+
+**Verification:** Confirm admin_auth_failures and admin_cidr_denials stop incrementing.
+
+**Related:** [`GQL-CFG-0001`](https://fullspectra.io/x/err/GQL-CFG-0001), [`GQL-CFG-0002`](https://fullspectra.io/x/err/GQL-CFG-0002)
+
+---
+
+<a id="gql-sec-0009"></a>
+
+### `GQL-SEC-0009` — Unauthenticated WebSocket Subscription Attempt
+
+- **Domain:** `sec` | **Kind:** `alert` | **Severity:** `warning` | **Retryable:** `false` | **HTTP Status:** `HTTP 401` | **Stage:** Subscription Security Detection (V11)
+- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0009
+
+**Nature:** A client initiated a GraphQL WebSocket subscription upgrade without an Authorization: Bearer header.
+
+**Common Causes:**
+- A client opened a subscription socket without attaching a Bearer token.
+- An unauthorized scanner probed the WebSocket endpoint.
+
+**Remediation:**
+- Set [subscriptions] require_auth = true in spectra.toml for authenticated realtime streams.
+
+**Verification:** Confirm unauthenticated WebSocket upgrades return HTTP 401 when require_auth = true.
+
+**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/x/err/GQL-AUTH-0001)
+
+---
+
+<a id="gql-sec-0010"></a>
+
+### `GQL-SEC-0010` — Unauthenticated Mode B Async Mutation Dispatched
+
+- **Domain:** `sec` | **Kind:** `alert` | **Severity:** `warning` | **Retryable:** `false` | **HTTP Status:** `N/A` | **Stage:** Mode B Security Detection (V11)
+- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0010
+
+**Nature:** An asynchronous Mode B mutation was dispatched to the event broker without verified edge AuthClaims.
+
+**Common Causes:**
+- mutations_default is set to audit_only or pass_all, or the mutation is listed in unauthenticated_ops.
+
+**Remediation:**
+- Enforce mutations_default = 'deny_unlisted' and consume ce-spectrauserid / x-user-id in downstream workers.
+
+**Verification:** Confirm Mode B CloudEvents include ce-spectrauserid and mode_b_unauthenticated_mutations remains 0.
+
+**Related:** [`GQL-AUTH-0002`](https://fullspectra.io/x/err/GQL-AUTH-0002), [`GQL-SEC-0006`](https://fullspectra.io/x/err/GQL-SEC-0006)
 
 ---
 

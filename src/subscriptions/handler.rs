@@ -61,6 +61,30 @@ impl WebSocketHandler {
             }
         }
 
+        let has_bearer = session
+            .req_header()
+            .headers
+            .get(http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim().len() > 7 && s.trim()[..7].eq_ignore_ascii_case("bearer "))
+            .unwrap_or(false);
+        if !has_bearer {
+            crate::admin::security_detections::SecurityDetectionRegistry::global()
+                .record_ws_unauthenticated(config.require_auth);
+            if config.require_auth {
+                log::warn!("Rejected unauthenticated WebSocket upgrade (subscriptions.require_auth = true)");
+                let resp = pingora::http::ResponseHeader::build(401, None)?;
+                let _ = session.write_response_header(Box::new(resp), false).await;
+                let _ = session
+                    .write_response_body(
+                        Some(bytes::Bytes::from("Unauthorized: Bearer token required for WebSocket subscriptions")),
+                        true,
+                    )
+                    .await;
+                return Ok(true);
+            }
+        }
+
         let sec_key = session
             .req_header()
             .headers

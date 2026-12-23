@@ -27,6 +27,7 @@ pub struct InterceptorManager {
     route_request_pipelines: HashMap<String, RequestInterceptorPipeline>,
     route_response_pipelines: HashMap<String, ResponseInterceptorPipeline>,
     pub wasm_evaluator: Option<Arc<WasmInterceptorEvaluator>>,
+    rbac_interceptors: Vec<Arc<RbacRequestInterceptor>>,
 }
 
 impl std::fmt::Debug for InterceptorManager {
@@ -48,7 +49,31 @@ impl InterceptorManager {
             route_request_pipelines: HashMap::new(),
             route_response_pipelines: HashMap::new(),
             wasm_evaluator: None,
+            rbac_interceptors: Vec::new(),
         }
+    }
+
+    pub fn active_jwks_kids(&self) -> Vec<String> {
+        let mut kids: Vec<String> = self
+            .rbac_interceptors
+            .iter()
+            .flat_map(|r| r.cached_kids())
+            .collect();
+        kids.sort();
+        kids.dedup();
+        kids
+    }
+
+    pub async fn refresh_all_jwks(&self) -> (usize, Vec<String>) {
+        let mut total_keys = 0usize;
+        let mut errors = Vec::new();
+        for rbac in &self.rbac_interceptors {
+            match rbac.force_refresh_jwks().await {
+                Ok(n) => total_keys += n,
+                Err(e) => errors.push(e),
+            }
+        }
+        (total_keys, errors)
     }
 
     pub fn set_global_request_pipeline(&mut self, pipeline: RequestInterceptorPipeline) {
@@ -108,6 +133,7 @@ impl InterceptorManager {
         // Registry of instantiated interceptors
         let mut request_interceptors: HashMap<String, Arc<dyn RequestInterceptor>> = HashMap::new();
         let mut response_interceptors: HashMap<String, Arc<dyn ResponseInterceptor>> = HashMap::new();
+        let mut rbac_interceptors: Vec<Arc<RbacRequestInterceptor>> = Vec::new();
 
         for (name, ic) in &config.interceptors {
             match ic.interceptor_type {
@@ -323,7 +349,19 @@ impl InterceptorManager {
                         }
                     }
 
-                    request_interceptors.insert(name.clone(), Arc::new(rbac));
+                    if let Some(ref iss) = ic.issuer {
+                        rbac = rbac.with_expected_issuer(iss);
+                    }
+                    if let Some(ref aud) = ic.audience {
+                        rbac = rbac.with_expected_audience(aud);
+                    }
+                    if let Some(enforce) = ic.enforce_app_id {
+                        rbac = rbac.with_enforce_app_id(enforce);
+                    }
+
+                    let rbac_arc = Arc::new(rbac);
+                    rbac_interceptors.push(rbac_arc.clone());
+                    request_interceptors.insert(name.clone(), rbac_arc);
                 }
             }
         }
@@ -381,6 +419,7 @@ impl InterceptorManager {
             route_request_pipelines,
             route_response_pipelines,
             wasm_evaluator,
+            rbac_interceptors,
         })
     }
 

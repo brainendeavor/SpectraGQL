@@ -170,6 +170,74 @@ impl AuthProvider {
         }
     }
 
+    /// Returns currently cached JWKS key IDs (`kid`) for Security Hub key-rotation auditing.
+    pub fn cached_kids(&self) -> Vec<String> {
+        match self {
+            Self::Jwks { keys, .. } => {
+                let mut kids: Vec<String> = keys
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .keys()
+                    .cloned()
+                    .collect();
+                kids.sort();
+                kids
+            }
+            Self::StaticKey { kid: Some(k), .. } => vec![k.clone()],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Forces an immediate async JWKS refresh from `jwks_url`.
+    pub async fn force_refresh_jwks(&self) -> Result<usize, String> {
+        match self {
+            Self::Jwks {
+                jwks_url,
+                keys,
+                last_refreshed,
+                ..
+            } => {
+                let fetched = fetch_jwks(jwks_url).await?;
+                let count = fetched.len();
+                *keys.write().unwrap_or_else(|e| e.into_inner()) = fetched;
+                *last_refreshed.write().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+                Ok(count)
+            }
+            _ => Ok(0),
+        }
+    }
+
+    /// Spawns a rate-limited (at most once per 60s) background JWKS refresh on unknown `kid`.
+    fn maybe_trigger_unknown_kid_refresh(&self) {
+        if let Self::Jwks {
+            jwks_url,
+            keys,
+            last_refreshed,
+            ..
+        } = self
+        {
+            let should_refresh = {
+                let guard = last_refreshed.read().unwrap_or_else(|e| e.into_inner());
+                guard.map_or(true, |t| t.elapsed() >= Duration::from_secs(60))
+            };
+            if should_refresh && tokio::runtime::Handle::try_current().is_ok() {
+                *last_refreshed.write().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+                let url_clone = jwks_url.clone();
+                let keys_clone = keys.clone();
+                tokio::spawn(async move {
+                    if let Ok(fetched) = fetch_jwks(&url_clone).await {
+                        log::info!(
+                            "On-demand JWKS refresh loaded {} keys from {}",
+                            fetched.len(),
+                            url_clone
+                        );
+                        *keys_clone.write().unwrap_or_else(|e| e.into_inner()) = fetched;
+                    }
+                });
+            }
+        }
+    }
+
     /// Verifies standard JWT structure and returns parsed claims JSON if signature matches.
     pub fn verify_jwt(&self, token: &str) -> Result<serde_json::Value, String> {
         let parts: Vec<&str> = token.split('.').collect();
@@ -223,6 +291,10 @@ impl AuthProvider {
                 match matched_key {
                     Some(key) => verify_key(key, alg, signed_bytes, &signature_bytes)?,
                     None => {
+                        drop(lock);
+                        crate::admin::security_detections::SecurityDetectionRegistry::global()
+                            .record_unknown_kid_failure(kid);
+                        self.maybe_trigger_unknown_kid_refresh();
                         return Err(format!(
                             "No matching key found in JWKS for kid: {:?}",
                             kid
@@ -244,6 +316,8 @@ impl AuthProvider {
             .and_then(|v| v.as_i64())
             .ok_or_else(|| "JWT missing required 'exp' claim".to_string())?;
         if now > exp.saturating_add(CLOCK_SKEW_SECS) {
+            crate::admin::security_detections::SecurityDetectionRegistry::global()
+                .record_jwt_expired();
             return Err("JWT token has expired".to_string());
         }
 
@@ -419,6 +493,9 @@ pub struct RbacRequestInterceptor {
     l1_cache: Arc<[Mutex<LruCache<[u8; 32], CachedAuth>>; L1_CACHE_SHARDS]>,
     cache_ttl: Duration,
     service_tokens: Option<Arc<crate::core::service_tokens::ServiceTokenRegistry>>,
+    expected_issuer: Option<String>,
+    expected_audience: Option<String>,
+    enforce_app_id: bool,
 }
 
 impl RbacRequestInterceptor {
@@ -439,6 +516,52 @@ impl RbacRequestInterceptor {
             l1_cache: new_sharded_l1_cache(DEFAULT_L1_CACHE_CAPACITY),
             cache_ttl: Duration::from_secs(60),
             service_tokens: None,
+            expected_issuer: None,
+            expected_audience: None,
+            enforce_app_id: false,
+        }
+    }
+
+    pub fn with_expected_issuer(mut self, issuer: impl Into<String>) -> Self {
+        let s = issuer.into();
+        if !s.trim().is_empty() {
+            self.expected_issuer = Some(s);
+        }
+        self
+    }
+
+    pub fn with_expected_audience(mut self, audience: impl Into<String>) -> Self {
+        let s = audience.into();
+        if !s.trim().is_empty() {
+            self.expected_audience = Some(s);
+        }
+        self
+    }
+
+    pub fn with_enforce_app_id(mut self, enforce: bool) -> Self {
+        self.enforce_app_id = enforce;
+        self
+    }
+
+    pub fn cached_kids(&self) -> Vec<String> {
+        self.provider
+            .as_ref()
+            .map(|p| p.cached_kids())
+            .unwrap_or_default()
+    }
+
+    pub fn clear_token_cache(&self) {
+        for shard in self.l1_cache.iter() {
+            shard.lock().clear();
+        }
+    }
+
+    pub async fn force_refresh_jwks(&self) -> Result<usize, String> {
+        self.clear_token_cache();
+        if let Some(ref p) = self.provider {
+            p.force_refresh_jwks().await
+        } else {
+            Ok(0)
         }
     }
 
@@ -564,6 +687,18 @@ impl RequestInterceptor for RbacRequestInterceptor {
         parts: &mut http::request::Parts,
         _body: &str,
     ) -> InterceptorVerdict {
+        // V1 Detection: record if raw client request already carried spoofable identity headers
+        let mut spoofed = Vec::new();
+        for h in ["x-user-id", "x-tenant-id", "x-user-roles"] {
+            if parts.headers.contains_key(h) {
+                spoofed.push(h);
+            }
+        }
+        if !spoofed.is_empty() {
+            crate::admin::security_detections::SecurityDetectionRegistry::global()
+                .record_spoofed_identity_header(&spoofed, parts.uri.path());
+        }
+
         // Defense-in-depth: unconditionally strip client-supplied identity headers
         // to prevent upstream privilege escalation or tenant spoofing on unauthenticated
         // or partial-claim requests.
@@ -650,7 +785,84 @@ impl RequestInterceptor for RbacRequestInterceptor {
 
             if claims_opt.is_none() {
                 match self.resolve_claims_from_token(token) {
-                    Ok(c) => claims_opt = Some(c),
+                    Ok(c) => {
+                        let mut claim_err: Option<String> = None;
+                        if let Some(ref exp_iss) = self.expected_issuer {
+                            let actual = c.raw_claims.get("iss").and_then(|v| v.as_str()).unwrap_or("");
+                            if actual != exp_iss {
+                                claim_err = Some(format!(
+                                    "JWT issuer mismatch: expected '{}', got '{}'",
+                                    exp_iss, actual
+                                ));
+                            }
+                        }
+                        if claim_err.is_none() {
+                            if let Some(ref exp_aud) = self.expected_audience {
+                                let aud_ok = match c.raw_claims.get("aud") {
+                                    Some(serde_json::Value::String(s)) => s == exp_aud.as_str(),
+                                    Some(serde_json::Value::Array(arr)) => {
+                                        arr.iter().any(|v| v.as_str() == Some(exp_aud.as_str()))
+                                    }
+                                    _ => false,
+                                };
+                                if !aud_ok {
+                                    claim_err = Some(format!(
+                                        "JWT audience mismatch: expected '{}'",
+                                        exp_aud
+                                    ));
+                                }
+                            }
+                        }
+                        if claim_err.is_none() && self.enforce_app_id {
+                            if let Some(tok_app) = c.raw_claims.get("app_id").and_then(|v| v.as_str()) {
+                                let req_app = ctx
+                                    .metadata
+                                    .get("app_id")
+                                    .map(|s| s.as_str())
+                                    .or_else(|| {
+                                        parts
+                                            .headers
+                                            .get("x-spectra-app")
+                                            .and_then(|h| h.to_str().ok())
+                                    })
+                                    .unwrap_or("");
+                                if !tok_app.is_empty()
+                                    && !req_app.is_empty()
+                                    && !tok_app.eq_ignore_ascii_case(req_app)
+                                {
+                                    claim_err = Some(format!(
+                                        "JWT app_id '{}' does not match request app '{}'",
+                                        tok_app, req_app
+                                    ));
+                                }
+                            }
+                        }
+
+                        if let Some(reason) = claim_err {
+                            crate::admin::security_detections::SecurityDetectionRegistry::global()
+                                .record_jwt_claim_mismatch(
+                                    &reason,
+                                    ctx.metadata.get("app_id").map(|s| s.as_str()),
+                                );
+                            token_error = Some(reason);
+                        } else {
+                            if let Some(sid) = c.raw_claims.get("sid").and_then(|v| v.as_str()) {
+                                let client_ip = parts
+                                    .headers
+                                    .get("x-forwarded-for")
+                                    .or_else(|| parts.headers.get("x-real-ip"))
+                                    .and_then(|v| v.to_str().ok())
+                                    .and_then(|s| s.split(',').next())
+                                    .map(str::trim)
+                                    .unwrap_or("");
+                                if !client_ip.is_empty() {
+                                    crate::admin::security_detections::SecurityDetectionRegistry::global()
+                                        .check_sid_ip_drift(sid, client_ip);
+                                }
+                            }
+                            claims_opt = Some(c);
+                        }
+                    }
                     Err(e) => token_error = Some(e),
                 }
             }
@@ -690,9 +902,25 @@ impl RequestInterceptor for RbacRequestInterceptor {
         let eval_single_target = |target: &str| -> bool {
             if let Some(req) = self.role_permissions.get(target) {
                 if let Some(ref c) = claims_opt {
-                    c.roles.iter().any(|r| req.contains(r))
+                    c.roles.iter().any(|r| r == "*" || req.contains(r))
+                        || self
+                            .role_permissions
+                            .get("*")
+                            .map_or(false, |wild_req| c.roles.iter().any(|r| r == "*" || wild_req.contains(r)))
                 } else {
                     false
+                }
+            } else if let Some(wild_req) = self.role_permissions.get("*") {
+                if let Some(ref c) = claims_opt {
+                    if c.roles.iter().any(|r| r == "*" || wild_req.contains(r)) {
+                        return true;
+                    }
+                }
+                match policy_mode {
+                    PolicyMode::PassAll => true,
+                    PolicyMode::AuditOnly => false,
+                    PolicyMode::AllowAuthenticated => claims_opt.is_some(),
+                    PolicyMode::DenyUnlisted => false,
                 }
             } else {
                 match policy_mode {
@@ -1501,6 +1729,258 @@ mod tests {
         let der_clean = rsa_components_to_der(&n_clean, &e_clean);
         let der_padded = rsa_components_to_der(&n_padded, &e_padded);
         assert_eq!(der_clean, der_padded, "Leading zero padding in JWK components must normalize to identical minimal DER");
+    }
+
+    fn mint_test_hs256(secret: &[u8], payload: &serde_json::Value) -> String {
+        let header_b64 = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#.as_bytes());
+        let payload_b64 = URL_SAFE_NO_PAD.encode(payload.to_string().as_bytes());
+        let signing_input = format!("{}.{}", header_b64, payload_b64);
+        let key = hmac::Key::new(hmac::HMAC_SHA256, secret);
+        let tag = hmac::sign(&key, signing_input.as_bytes());
+        format!("{}.{}", signing_input, URL_SAFE_NO_PAD.encode(tag.as_ref()))
+    }
+
+    #[test]
+    fn test_v1_spoofed_identity_headers_stripped_and_detected_gql_sec_0003() {
+        let rbac = RbacRequestInterceptor::new()
+            .with_policies(PolicyMode::DenyUnlisted, PolicyMode::PassAll);
+
+        let before = crate::admin::security_detections::SecurityDetectionRegistry::global()
+            .build_report(vec![], vec![], Default::default())
+            .detectors
+            .into_iter()
+            .find(|d| d.name == "spoofed_identity_headers")
+            .unwrap()
+            .total_events;
+
+        let req = http::Request::builder()
+            .uri("/graphql")
+            .header("x-user-id", "forged-admin")
+            .header("x-tenant-id", "victim-org")
+            .header("x-user-roles", "admin")
+            .body(())
+            .unwrap();
+        let (mut parts, _) = req.into_parts();
+        let (req_id, hlc) = crate::core::clock::HlcClock::global().now_uuidv7();
+        let mut ctx = InterceptorContext::new(req_id, hlc);
+        ctx.operation_name = Some("listItems".to_string());
+        ctx.operation_type = Some(GraphQLOperationType::Query);
+
+        let _ = rbac.intercept_request(&mut ctx, &mut parts, "");
+
+        // Mitigation: all spoofed identity headers must be stripped
+        assert!(parts.headers.get("x-user-id").is_none());
+        assert!(parts.headers.get("x-tenant-id").is_none());
+        assert!(parts.headers.get("x-user-roles").is_none());
+
+        // Detection: GQL-SEC-0003 counter and alert must fire
+        let report = crate::admin::security_detections::SecurityDetectionRegistry::global()
+            .build_report(vec![], vec![], Default::default());
+        let det = report
+            .detectors
+            .iter()
+            .find(|d| d.name == "spoofed_identity_headers")
+            .unwrap();
+        assert!(det.total_events > before);
+        assert_eq!(det.diagnostic_code, "GQL-SEC-0003");
+        assert!(report
+            .recent_alerts
+            .iter()
+            .any(|a| a.diagnostic_code == "GQL-SEC-0003" && a.code == "SPOOFED_IDENTITY_HEADER"));
+    }
+
+    #[test]
+    fn test_v2_cross_app_issuer_audience_jwt_confusion_blocked_and_detected_gql_sec_0004() {
+        let secret = b"v2_test_secret_key_32_bytes_long!!";
+        let rbac = RbacRequestInterceptor::new()
+            .with_provider(AuthProvider::hmac(secret))
+            .with_policies(PolicyMode::DenyUnlisted, PolicyMode::DenyUnlisted)
+            .with_expected_issuer("https://auth.example.com")
+            .with_expected_audience("app_b")
+            .with_enforce_app_id(true)
+            .grant_role("member", ["updateItem"]);
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+
+        let make_run = |payload: serde_json::Value| -> InterceptorVerdict {
+            let tok = mint_test_hs256(secret, &payload);
+            let req = http::Request::builder()
+                .uri("/graphql")
+                .header("authorization", format!("Bearer {}", tok))
+                .header("x-spectra-app", "app_b")
+                .body(())
+                .unwrap();
+            let (mut parts, _) = req.into_parts();
+            let (req_id, hlc) = crate::core::clock::HlcClock::global().now_uuidv7();
+            let mut ctx = InterceptorContext::new(req_id, hlc);
+            ctx.metadata.insert("app_id".to_string(), "app_b".to_string());
+            ctx.operation_name = Some("updateItem".to_string());
+            ctx.operation_type = Some(GraphQLOperationType::Mutation);
+            ctx.root_fields = vec!["updateItem".to_string()];
+            rbac.intercept_request(&mut ctx, &mut parts, "")
+        };
+
+        // 1. Wrong issuer -> rejected
+        assert!(matches!(
+            make_run(serde_json::json!({
+                "iss": "https://evil.example.com",
+                "aud": "app_b",
+                "app_id": "app_b",
+                "sub": "u1",
+                "roles": ["member"],
+                "exp": now + 300
+            })),
+            InterceptorVerdict::Reject(_)
+        ));
+
+        // 2. Wrong audience -> rejected
+        assert!(matches!(
+            make_run(serde_json::json!({
+                "iss": "https://auth.example.com",
+                "aud": "app_a",
+                "app_id": "app_b",
+                "sub": "u1",
+                "roles": ["member"],
+                "exp": now + 300
+            })),
+            InterceptorVerdict::Reject(_)
+        ));
+
+        // 3. Cross-app JWT replay (app_a token against app_b) -> rejected
+        assert!(matches!(
+            make_run(serde_json::json!({
+                "iss": "https://auth.example.com",
+                "aud": "app_b",
+                "app_id": "app_a",
+                "sub": "u1",
+                "roles": ["member"],
+                "exp": now + 300
+            })),
+            InterceptorVerdict::Reject(_)
+        ));
+
+        // Detection: GQL-SEC-0004 must have fired
+        let report = crate::admin::security_detections::SecurityDetectionRegistry::global()
+            .build_report(vec![], vec![], Default::default());
+        assert!(report
+            .recent_alerts
+            .iter()
+            .any(|a| a.diagnostic_code == "GQL-SEC-0004" && a.code == "JWT_CLAIM_MISMATCH"));
+
+        // 4. Matching iss + aud + app_id -> passes!
+        assert!(matches!(
+            make_run(serde_json::json!({
+                "iss": "https://auth.example.com",
+                "aud": "app_b",
+                "app_id": "app_b",
+                "sub": "u1",
+                "roles": ["member"],
+                "exp": now + 300
+            })),
+            InterceptorVerdict::Pass
+        ));
+    }
+
+    #[test]
+    fn test_v4_multi_ip_sid_reuse_detected_gql_sec_0005() {
+        let secret = b"v4_test_secret_key_32_bytes_long!!";
+        let rbac = RbacRequestInterceptor::new()
+            .with_provider(AuthProvider::hmac(secret))
+            .with_policies(PolicyMode::AllowAuthenticated, PolicyMode::AllowAuthenticated);
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let tok = mint_test_hs256(
+            secret,
+            &serde_json::json!({
+                "sub": "u_victim",
+                "sid": "sid_unique_v4_test_9999",
+                "roles": ["member"],
+                "exp": now + 300
+            }),
+        );
+
+        for ip in ["198.51.100.10", "203.0.113.20"] {
+            let req = http::Request::builder()
+                .uri("/graphql")
+                .header("authorization", format!("Bearer {}", tok))
+                .header("x-forwarded-for", ip)
+                .body(())
+                .unwrap();
+            let (mut parts, _) = req.into_parts();
+            let (req_id, hlc) = crate::core::clock::HlcClock::global().now_uuidv7();
+            let mut ctx = InterceptorContext::new(req_id, hlc);
+            ctx.operation_name = Some("me".to_string());
+            ctx.operation_type = Some(GraphQLOperationType::Query);
+            assert!(matches!(rbac.intercept_request(&mut ctx, &mut parts, ""), InterceptorVerdict::Pass));
+        }
+
+        let report = crate::admin::security_detections::SecurityDetectionRegistry::global()
+            .build_report(vec![], vec![], Default::default());
+        assert!(report
+            .recent_alerts
+            .iter()
+            .any(|a| a.diagnostic_code == "GQL-SEC-0005" && a.code == "JWT_MULTI_IP_REUSE"));
+    }
+
+    #[test]
+    fn test_v6_rbac_wildcard_role_grant_and_deny_unlisted() {
+        let secret = b"v6_test_secret_key_32_bytes_long!!";
+        let rbac = RbacRequestInterceptor::new()
+            .with_provider(AuthProvider::hmac(secret))
+            .with_policies(PolicyMode::DenyUnlisted, PolicyMode::PassAll)
+            .grant_role("admin", ["*"]);
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+
+        let run_as = |role: &str| {
+            let tok = mint_test_hs256(
+                secret,
+                &serde_json::json!({ "sub": "u1", "roles": [role], "exp": now + 300 }),
+            );
+            let req = http::Request::builder()
+                .uri("/graphql")
+                .header("authorization", format!("Bearer {}", tok))
+                .body(())
+                .unwrap();
+            let (mut parts, _) = req.into_parts();
+            let (req_id, hlc) = crate::core::clock::HlcClock::global().now_uuidv7();
+            let mut ctx = InterceptorContext::new(req_id, hlc);
+            ctx.operation_name = Some("deleteEverything".to_string());
+            ctx.operation_type = Some(GraphQLOperationType::Mutation);
+            ctx.root_fields = vec!["deleteEverything".to_string()];
+            rbac.intercept_request(&mut ctx, &mut parts, "")
+        };
+
+        assert!(matches!(run_as("admin"), InterceptorVerdict::Pass));
+        assert!(matches!(run_as("viewer"), InterceptorVerdict::Reject(_)));
+    }
+
+    #[test]
+    fn test_v7_unknown_kid_triggers_detection_gql_sec_0007() {
+        let provider = AuthProvider::jwks("http://127.0.0.1:9/jwks.json", Duration::from_secs(3600));
+        let header_b64 = URL_SAFE_NO_PAD.encode(r#"{"alg":"EdDSA","kid":"revoked_kid_999"}"#.as_bytes());
+        let payload_b64 = URL_SAFE_NO_PAD.encode(r#"{"sub":"u1","exp":4102444800}"#.as_bytes());
+        let sig_b64 = URL_SAFE_NO_PAD.encode(&[0u8; 64]);
+        let tok = format!("{}.{}.{}", header_b64, payload_b64, sig_b64);
+
+        let err = provider.verify_jwt(&tok).unwrap_err();
+        assert!(err.contains("revoked_kid_999"));
+
+        let report = crate::admin::security_detections::SecurityDetectionRegistry::global()
+            .build_report(vec![], vec![], Default::default());
+        assert!(report
+            .recent_alerts
+            .iter()
+            .any(|a| a.diagnostic_code == "GQL-SEC-0007" && a.code == "JWKS_UNKNOWN_KID"));
     }
 }
 

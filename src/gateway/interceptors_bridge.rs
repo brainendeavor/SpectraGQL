@@ -290,7 +290,50 @@ impl CompositeServiceProxy {
             hash_key.as_deref(),
             Some(&dynamic.upstream_pools),
         ) {
-            crate::gateway::UpstreamAccessDecision::Allow => Ok(false),
+            crate::gateway::UpstreamAccessDecision::Allow => {
+                let wants_attestation = pool.access.as_ref().map_or(false, |a| a.attestation);
+                if wants_attestation {
+                    if let Ok(secret) = std::env::var("SPECTRA_ATTESTATION_SECRET") {
+                        if !secret.trim().is_empty() {
+                            let epoch_s = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_secs())
+                                .unwrap_or(0);
+                            let user_id = ctx
+                                .proxy_context
+                                .claims
+                                .as_ref()
+                                .and_then(|c| c.subject.as_deref())
+                                .unwrap_or("");
+                            let tenant_id = ctx
+                                .proxy_context
+                                .claims
+                                .as_ref()
+                                .and_then(|c| c.tenant_id.as_deref())
+                                .unwrap_or("");
+                            let roles = ctx
+                                .proxy_context
+                                .claims
+                                .as_ref()
+                                .map(|c| c.roles.join(","))
+                                .unwrap_or_default();
+                            let sig = crate::admin::security_detections::sign_edge_attestation(
+                                secret.as_bytes(),
+                                epoch_s,
+                                &ctx.proxy_context.request_id.to_string(),
+                                user_id,
+                                tenant_id,
+                                &roles,
+                                &ctx.proxy_context.app_id,
+                            );
+                            let _ = session
+                                .req_header_mut()
+                                .insert_header("x-spectra-attestation", sig);
+                        }
+                    }
+                }
+                Ok(false)
+            }
             crate::gateway::UpstreamAccessDecision::Audit { reason } => {
                 log::warn!(
                     "Upstream Zero-Trust audit warning on pool '{}': {}",

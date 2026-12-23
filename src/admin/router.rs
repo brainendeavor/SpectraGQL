@@ -31,6 +31,8 @@ pub enum AdminRoute {
     AsyncApi,
     SecuritySummary,
     SecurityLockdown,
+    SecurityDetections,
+    SecurityJwksRefresh,
     DiagnosticsCatalog,
 }
 
@@ -108,6 +110,8 @@ impl AdminRouter {
             ("/admin/api/asyncapi", AdminRoute::AsyncApi),
             ("/admin/api/v1/security", AdminRoute::SecuritySummary),
             ("/admin/api/security", AdminRoute::SecuritySummary),
+            ("/admin/api/v1/security/detections", AdminRoute::SecurityDetections),
+            ("/admin/api/security/detections", AdminRoute::SecurityDetections),
             ("/admin/api/v1/diagnostics/catalog", AdminRoute::DiagnosticsCatalog),
             ("/admin/api/diagnostics/catalog", AdminRoute::DiagnosticsCatalog),
         ];
@@ -146,6 +150,8 @@ impl AdminRouter {
             ("/admin/api/tokens/{id}/delete", AdminRoute::TokenDelete),
             ("/admin/api/v1/security/lockdown", AdminRoute::SecurityLockdown),
             ("/admin/api/security/lockdown", AdminRoute::SecurityLockdown),
+            ("/admin/api/v1/security/jwks/refresh", AdminRoute::SecurityJwksRefresh),
+            ("/admin/api/security/jwks/refresh", AdminRoute::SecurityJwksRefresh),
         ];
 
         for (pattern, route) in post_routes {

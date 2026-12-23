@@ -6,6 +6,7 @@ pub mod handlers;
 pub mod registry;
 pub mod router;
 pub mod schema_inspector;
+pub mod security_detections;
 pub mod traffic;
 pub mod ui;
 
@@ -172,6 +173,9 @@ impl AdminEngine {
             }
         };
         if !is_ip_allowed(&client_ip, &self.config.allowed_ips) {
+            let path_str = session.req_header().uri.path();
+            crate::admin::security_detections::SecurityDetectionRegistry::global()
+                .record_admin_cidr_denial(&client_ip.to_string(), path_str);
             return self.handle_forbidden(session, &client_ip).await;
         }
 
@@ -211,6 +215,8 @@ impl AdminEngine {
                     | AdminRoute::AuthVerify
             );
             if !is_public_ui_or_status && !self.is_authorized_for_client(session, &client_ip) {
+                crate::admin::security_detections::SecurityDetectionRegistry::global()
+                    .record_admin_auth_failure(&client_ip.to_string(), &path);
                 let token_configured = std::env::var("SPECTRA_ADMIN_TOKEN")
                     .ok()
                     .map(|t| !t.trim().is_empty())
@@ -273,6 +279,8 @@ impl AdminEngine {
                 AdminRoute::AsyncApi => self.handle_asyncapi(session).await,
                 AdminRoute::SecuritySummary => self.handle_security_summary(session).await,
                 AdminRoute::SecurityLockdown => self.handle_security_lockdown(session).await,
+                AdminRoute::SecurityDetections => self.handle_security_detections(session).await,
+                AdminRoute::SecurityJwksRefresh => self.handle_security_jwks_refresh(session).await,
                 AdminRoute::DiagnosticsCatalog => {
                     let body: serde_json::Value =
                         serde_json::from_str(crate::core::error_codes::CATALOG_JSON)
@@ -374,6 +382,7 @@ impl AdminEngine {
                 "tokens".to_string(),
                 "asyncapi".to_string(),
                 "security".to_string(),
+                "detections".to_string(),
             ],
             uptime_seconds: self.start_time.elapsed().as_secs(),
             sync_enabled: mode_a_enabled,

@@ -121,6 +121,12 @@ pub struct InterceptorConfig {
     pub tenant_path: Option<String>,
     pub roles_path: Option<String>,
     pub permissions_path: Option<String>,
+    /// Expected JWT `iss` (issuer) claim; when set, tokens with missing/mismatched `iss` are rejected.
+    pub issuer: Option<String>,
+    /// Expected JWT `aud` (audience) claim; when set, tokens with missing/mismatched `aud` are rejected.
+    pub audience: Option<String>,
+    /// When true, verifies that JWT `app_id` (if present) matches the resolved `x-spectra-app`.
+    pub enforce_app_id: Option<bool>,
 }
 
 fn default_epoch_tick_interval_ms() -> u64 {
@@ -308,6 +314,9 @@ pub struct SpectraSubscriptionsConfig {
     pub keepalive_secs: u64,
     #[serde(default = "default_client_buffer_capacity")]
     pub client_buffer_capacity: usize,
+    /// When true, WebSocket upgrades require a valid `Authorization: Bearer <token>` header.
+    #[serde(default)]
+    pub require_auth: bool,
 }
 
 impl Default for SpectraSubscriptionsConfig {
@@ -317,6 +326,7 @@ impl Default for SpectraSubscriptionsConfig {
             topic_prefix: default_sub_prefix(),
             keepalive_secs: default_keepalive_secs(),
             client_buffer_capacity: default_client_buffer_capacity(),
+            require_auth: false,
         }
     }
 }
