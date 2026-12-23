@@ -67,11 +67,14 @@ impl ResponseInterceptor for SensitiveDataResponseInterceptor {
         if let Ok(body_str) = std::str::from_utf8(body) {
             for token in &self.forbidden_tokens {
                 if body_str.contains(token) {
-                    return InterceptorVerdict::Reject(InterceptorRejection::new(
-                        http::StatusCode::INTERNAL_SERVER_ERROR,
-                        "DATA_LEAK_PREVENTED",
-                        format!("Response contains forbidden token: {}", token),
-                    ));
+                    return InterceptorVerdict::Reject(
+                        InterceptorRejection::new(
+                            http::StatusCode::INTERNAL_SERVER_ERROR,
+                            "DATA_LEAK_PREVENTED",
+                            format!("Response contains forbidden token: {}", token),
+                        )
+                        .with_diagnostic(&crate::core::error_codes::GQL_SEC_0001),
+                    );
                 }
             }
 
@@ -79,11 +82,14 @@ impl ResponseInterceptor for SensitiveDataResponseInterceptor {
                 if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(body_str) {
                     match evaluator.evaluate("sensitive_data_check", &json_val) {
                         Ok(true) => {
-                            return InterceptorVerdict::Reject(InterceptorRejection::new(
-                                http::StatusCode::INTERNAL_SERVER_ERROR,
-                                "DATA_LEAK_PREVENTED",
-                                "Response failed sensitive data evaluation rule",
-                            ));
+                            return InterceptorVerdict::Reject(
+                                InterceptorRejection::new(
+                                    http::StatusCode::INTERNAL_SERVER_ERROR,
+                                    "DATA_LEAK_PREVENTED",
+                                    "Response failed sensitive data evaluation rule",
+                                )
+                                .with_diagnostic(&crate::core::error_codes::GQL_SEC_0001),
+                            );
                         }
                         _ => {}
                     }

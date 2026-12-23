@@ -396,26 +396,35 @@ impl RequestInterceptor for CelRequestInterceptor {
         match self.action {
             CelAction::Reject => match eval_result {
                 Ok(Value::Bool(true)) => InterceptorVerdict::Pass,
-                Ok(Value::Bool(false)) => InterceptorVerdict::Reject(InterceptorRejection::new(
-                    self.status_code,
-                    self.rejection_code.clone(),
-                    self.rejection_message.clone(),
-                )),
-                Ok(other) => {
-                    log::warn!("CelRequestInterceptor: expected boolean, got: {:?}", other);
-                    InterceptorVerdict::Reject(InterceptorRejection::new(
+                Ok(Value::Bool(false)) => InterceptorVerdict::Reject(
+                    InterceptorRejection::new(
                         self.status_code,
                         self.rejection_code.clone(),
-                        format!("CEL expression returned non-boolean: {:?}", other),
-                    ))
+                        self.rejection_message.clone(),
+                    )
+                    .with_diagnostic(&crate::core::error_codes::GQL_SEC_0002),
+                ),
+                Ok(other) => {
+                    log::warn!("CelRequestInterceptor: expected boolean, got: {:?}", other);
+                    InterceptorVerdict::Reject(
+                        InterceptorRejection::new(
+                            self.status_code,
+                            self.rejection_code.clone(),
+                            format!("CEL expression returned non-boolean: {:?}", other),
+                        )
+                        .with_diagnostic(&crate::core::error_codes::GQL_SEC_0002),
+                    )
                 }
                 Err(e) => {
                     log::warn!("CelRequestInterceptor evaluation failed: {:?}", e);
-                    InterceptorVerdict::Reject(InterceptorRejection::new(
-                        self.status_code,
-                        self.rejection_code.clone(),
-                        format!("CEL evaluation error: {:?}", e),
-                    ))
+                    InterceptorVerdict::Reject(
+                        InterceptorRejection::new(
+                            self.status_code,
+                            self.rejection_code.clone(),
+                            format!("CEL evaluation error: {:?}", e),
+                        )
+                        .with_diagnostic(&crate::core::error_codes::GQL_SEC_0002),
+                    )
                 }
             },
             CelAction::Audit => match eval_result {

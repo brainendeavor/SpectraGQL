@@ -307,11 +307,14 @@ impl WasmInterceptorEvaluator {
         let plugin = match self.plugins.read().get(plugin_name).cloned() {
             Some(p) => p,
             None => {
-                return InterceptorVerdict::Reject(InterceptorRejection::new(
-                    http::StatusCode::INTERNAL_SERVER_ERROR,
-                    "WASM_PLUGIN_NOT_FOUND",
-                    format!("WASM plugin '{}' is not registered", plugin_name),
-                ));
+                return InterceptorVerdict::Reject(
+                    InterceptorRejection::new(
+                        http::StatusCode::INTERNAL_SERVER_ERROR,
+                        "WASM_PLUGIN_NOT_FOUND",
+                        format!("WASM plugin '{}' is not registered", plugin_name),
+                    )
+                    .with_diagnostic(&crate::core::error_codes::GQL_RUN_0003),
+                );
             }
         };
 
@@ -321,11 +324,14 @@ impl WasmInterceptorEvaluator {
                 log::warn!("WASM plugin '{}' invocation blocked by open circuit breaker", plugin_name);
                 return match plugin.config.fail_mode {
                     FailMode::FailOpen => InterceptorVerdict::Pass,
-                    FailMode::FailClosed => InterceptorVerdict::Reject(InterceptorRejection::new(
-                        http::StatusCode::SERVICE_UNAVAILABLE,
-                        "WASM_CIRCUIT_OPEN",
-                        format!("WASM plugin '{}' circuit is open due to consecutive failures", plugin_name),
-                    )),
+                    FailMode::FailClosed => InterceptorVerdict::Reject(
+                        InterceptorRejection::new(
+                            http::StatusCode::SERVICE_UNAVAILABLE,
+                            "WASM_CIRCUIT_OPEN",
+                            format!("WASM plugin '{}' circuit is open due to consecutive failures", plugin_name),
+                        )
+                        .with_diagnostic(&crate::core::error_codes::GQL_RUN_0003),
+                    ),
                 };
             }
             CircuitPermission::Allow | CircuitPermission::Probe => {}
@@ -370,11 +376,14 @@ impl WasmInterceptorEvaluator {
         let plugin = match self.plugins.read().get(plugin_name).cloned() {
             Some(p) => p,
             None => {
-                return InterceptorVerdict::Reject(InterceptorRejection::new(
-                    http::StatusCode::INTERNAL_SERVER_ERROR,
-                    "WASM_PLUGIN_NOT_FOUND",
-                    format!("WASM plugin '{}' is not registered", plugin_name),
-                ));
+                return InterceptorVerdict::Reject(
+                    InterceptorRejection::new(
+                        http::StatusCode::INTERNAL_SERVER_ERROR,
+                        "WASM_PLUGIN_NOT_FOUND",
+                        format!("WASM plugin '{}' is not registered", plugin_name),
+                    )
+                    .with_diagnostic(&crate::core::error_codes::GQL_RUN_0003),
+                );
             }
         };
 
@@ -384,11 +393,14 @@ impl WasmInterceptorEvaluator {
                 log::warn!("WASM plugin '{}' invocation blocked by open circuit breaker", plugin_name);
                 return match plugin.config.fail_mode {
                     FailMode::FailOpen => InterceptorVerdict::Pass,
-                    FailMode::FailClosed => InterceptorVerdict::Reject(InterceptorRejection::new(
-                        http::StatusCode::SERVICE_UNAVAILABLE,
-                        "WASM_CIRCUIT_OPEN",
-                        format!("WASM plugin '{}' circuit is open due to consecutive failures", plugin_name),
-                    )),
+                    FailMode::FailClosed => InterceptorVerdict::Reject(
+                        InterceptorRejection::new(
+                            http::StatusCode::SERVICE_UNAVAILABLE,
+                            "WASM_CIRCUIT_OPEN",
+                            format!("WASM plugin '{}' circuit is open due to consecutive failures", plugin_name),
+                        )
+                        .with_diagnostic(&crate::core::error_codes::GQL_RUN_0003),
+                    ),
                 };
             }
             CircuitPermission::Allow | CircuitPermission::Probe => {}

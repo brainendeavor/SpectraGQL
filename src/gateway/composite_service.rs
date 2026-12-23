@@ -879,12 +879,39 @@ impl ProxyHttp for CompositeServiceProxy {
                     "Request body exceeded {} bytes limit from client",
                     MAX_GATEWAY_BODY_BYTES
                 );
-                let err_body = r#"{"errors":[{"message":"Payload Too Large: request body exceeds 10MB limit"}]}"#;
+                let trace_id = ctx.proxy_context.request_id.to_string();
+                let hlc = ctx.proxy_context.hlc.to_compact_string();
+                let env = crate::core::error_codes::GQL_REQ_0002
+                    .envelope("Payload Too Large: request body exceeds 10MB limit")
+                    .with_trace_id(&trace_id)
+                    .with_hlc(&hlc);
+                let err_body = serde_json::json!({
+                    "errors": [{
+                        "message": "Payload Too Large: request body exceeds 10MB limit",
+                        "extensions": {
+                            "code": "PAYLOAD_TOO_LARGE",
+                            "trace_id": trace_id,
+                            "hlc": hlc,
+                            "schema": crate::core::error_codes::DIAGNOSTIC_ENVELOPE_SCHEMA,
+                            "diagnostic": env.to_diagnostic_value(),
+                        }
+                    }]
+                })
+                .to_string();
                 let mut header = pingora::http::ResponseHeader::build(413, None)?;
                 let _ = header.insert_header("content-type", "application/json");
                 let _ = header.insert_header("content-length", err_body.len().to_string());
-                let _ = header.insert_header(REQUEST_ID_HEADER, ctx.proxy_context.request_id.to_string());
-                let _ = header.insert_header("x-spectra-hlc", ctx.proxy_context.hlc.to_compact_string());
+                let _ = header.insert_header(REQUEST_ID_HEADER, &trace_id);
+                let _ = header.insert_header(crate::core::error_codes::HEADER_TRACE_ID, &trace_id);
+                let _ = header.insert_header(
+                    crate::core::error_codes::HEADER_DIAGNOSTIC_SCHEMA,
+                    crate::core::error_codes::DIAGNOSTIC_ENVELOPE_SCHEMA,
+                );
+                let _ = header.insert_header(
+                    crate::core::error_codes::HEADER_ERROR_CODE,
+                    crate::core::error_codes::GQL_REQ_0002.code,
+                );
+                let _ = header.insert_header("x-spectra-hlc", &hlc);
                 if let Err(e) = session.write_response_header(Box::new(header), false).await {
                     log::debug!("Client disconnected before 413 header write: {}", e);
                     return Ok(true);
@@ -905,12 +932,39 @@ impl ProxyHttp for CompositeServiceProxy {
                 Ok(s) => s.to_string(),
                 Err(_) => {
                     log::warn!("Rejected POST request with invalid UTF-8 body");
-                    let err_body = r#"{"errors":[{"message":"Bad Request: request body must be valid UTF-8"}]}"#;
+                    let trace_id = ctx.proxy_context.request_id.to_string();
+                    let hlc = ctx.proxy_context.hlc.to_compact_string();
+                    let env = crate::core::error_codes::GQL_REQ_0001
+                        .envelope("Bad Request: request body must be valid UTF-8")
+                        .with_trace_id(&trace_id)
+                        .with_hlc(&hlc);
+                    let err_body = serde_json::json!({
+                        "errors": [{
+                            "message": "Bad Request: request body must be valid UTF-8",
+                            "extensions": {
+                                "code": "INVALID_UTF8",
+                                "trace_id": trace_id,
+                                "hlc": hlc,
+                                "schema": crate::core::error_codes::DIAGNOSTIC_ENVELOPE_SCHEMA,
+                                "diagnostic": env.to_diagnostic_value(),
+                            }
+                        }]
+                    })
+                    .to_string();
                     let mut header = pingora::http::ResponseHeader::build(400, None)?;
                     let _ = header.insert_header("content-type", "application/json");
                     let _ = header.insert_header("content-length", err_body.len().to_string());
-                    let _ = header.insert_header(REQUEST_ID_HEADER, ctx.proxy_context.request_id.to_string());
-                    let _ = header.insert_header("x-spectra-hlc", ctx.proxy_context.hlc.to_compact_string());
+                    let _ = header.insert_header(REQUEST_ID_HEADER, &trace_id);
+                    let _ = header.insert_header(crate::core::error_codes::HEADER_TRACE_ID, &trace_id);
+                    let _ = header.insert_header(
+                        crate::core::error_codes::HEADER_DIAGNOSTIC_SCHEMA,
+                        crate::core::error_codes::DIAGNOSTIC_ENVELOPE_SCHEMA,
+                    );
+                    let _ = header.insert_header(
+                        crate::core::error_codes::HEADER_ERROR_CODE,
+                        crate::core::error_codes::GQL_REQ_0001.code,
+                    );
+                    let _ = header.insert_header("x-spectra-hlc", &hlc);
                     if session.write_response_header(Box::new(header), false).await.is_ok() {
                         let _ = session.write_response_body(Some(bytes::Bytes::from(err_body)), true).await;
                     }
@@ -1123,6 +1177,11 @@ impl ProxyHttp for CompositeServiceProxy {
                             let err_msg = format!("Operation '{}' is disabled by gateway policy", route.operation);
                             let trace_id = ctx.proxy_context.request_id.to_string();
                             let hlc = ctx.proxy_context.hlc.to_compact_string();
+                            let diag_env = crate::core::error_codes::GQL_REQ_0004
+                                .envelope(&err_msg)
+                                .with_trace_id(&trace_id)
+                                .with_hlc(&hlc)
+                                .with_context(serde_json::json!({ "operation": route.operation }));
                             let err_json = serde_json::json!({
                                 "errors": [{
                                     "message": err_msg,
@@ -1131,6 +1190,8 @@ impl ProxyHttp for CompositeServiceProxy {
                                         "operation": route.operation,
                                         "trace_id": trace_id,
                                         "hlc": hlc,
+                                        "schema": crate::core::error_codes::DIAGNOSTIC_ENVELOPE_SCHEMA,
+                                        "diagnostic": diag_env.to_diagnostic_value(),
                                     }
                                 }]
                             });
@@ -1139,6 +1200,14 @@ impl ProxyHttp for CompositeServiceProxy {
                             let _ = header.insert_header("content-type", "application/json");
                             let _ = header.insert_header(REQUEST_ID_HEADER, &trace_id);
                             let _ = header.insert_header(crate::core::error_codes::HEADER_TRACE_ID, &trace_id);
+                            let _ = header.insert_header(
+                                crate::core::error_codes::HEADER_DIAGNOSTIC_SCHEMA,
+                                crate::core::error_codes::DIAGNOSTIC_ENVELOPE_SCHEMA,
+                            );
+                            let _ = header.insert_header(
+                                crate::core::error_codes::HEADER_ERROR_CODE,
+                                crate::core::error_codes::GQL_REQ_0004.code,
+                            );
                             let _ = header.insert_header("x-spectra-hlc", &hlc);
                             let _ = header.insert_header("content-length", err_bytes.len().to_string());
                             if let Err(e) = session.write_response_header(Box::new(header), false).await {

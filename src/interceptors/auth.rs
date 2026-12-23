@@ -741,30 +741,39 @@ impl RequestInterceptor for RbacRequestInterceptor {
                 if claims_opt.is_some() {
                     InterceptorVerdict::Pass
                 } else {
-                    InterceptorVerdict::Reject(InterceptorRejection::new(
-                        http::StatusCode::UNAUTHORIZED,
-                        "AUTHENTICATION_REQUIRED",
-                        token_error.unwrap_or_else(|| "Valid authentication token required".to_string()),
-                    ))
+                    InterceptorVerdict::Reject(
+                        InterceptorRejection::new(
+                            http::StatusCode::UNAUTHORIZED,
+                            "AUTHENTICATION_REQUIRED",
+                            token_error.unwrap_or_else(|| "Valid authentication token required".to_string()),
+                        )
+                        .with_diagnostic(&crate::core::error_codes::GQL_AUTH_0001),
+                    )
                 }
             }
             PolicyMode::DenyUnlisted => {
                 if claims_opt.is_none() {
-                    InterceptorVerdict::Reject(InterceptorRejection::new(
-                        http::StatusCode::UNAUTHORIZED,
-                        "AUTHENTICATION_REQUIRED",
-                        token_error.unwrap_or_else(|| "Authentication token required".to_string()),
-                    ))
+                    InterceptorVerdict::Reject(
+                        InterceptorRejection::new(
+                            http::StatusCode::UNAUTHORIZED,
+                            "AUTHENTICATION_REQUIRED",
+                            token_error.unwrap_or_else(|| "Authentication token required".to_string()),
+                        )
+                        .with_diagnostic(&crate::core::error_codes::GQL_AUTH_0001),
+                    )
                 } else {
-                    InterceptorVerdict::Reject(InterceptorRejection::new(
-                        http::StatusCode::FORBIDDEN,
-                        "FORBIDDEN",
-                        format!(
-                            "User '{}' does not possess required role for operation '{}'",
-                            claims_opt.as_ref().and_then(|c| c.subject.as_deref()).unwrap_or("anonymous"),
-                            op_name
-                        ),
-                    ))
+                    InterceptorVerdict::Reject(
+                        InterceptorRejection::new(
+                            http::StatusCode::FORBIDDEN,
+                            "FORBIDDEN",
+                            format!(
+                                "User '{}' does not possess required role for operation '{}'",
+                                claims_opt.as_ref().and_then(|c| c.subject.as_deref()).unwrap_or("anonymous"),
+                                op_name
+                            ),
+                        )
+                        .with_diagnostic(&crate::core::error_codes::GQL_AUTH_0002),
+                    )
                 }
             }
         }

@@ -57,13 +57,10 @@ impl AdminEngine {
         {
             Ok(coverage) => self.respond_json(session, 200, &coverage).await,
             Err(err) => {
-                let err_body = serde_json::json!({
-                    "error": "Upstream Introspection Unavailable",
-                    "details": err,
-                    "upstream_url": upstream_url,
-                    "suggestion": "Ensure the upstream GraphQL service is running and accessible."
-                });
-                self.respond_json(session, 502, &err_body).await
+                let env = crate::core::error_codes::GQL_RUN_0002
+                    .envelope(format!("Upstream introspection unavailable: {}", err))
+                    .with_context(serde_json::json!({ "upstream_url": upstream_url }));
+                self.respond_diagnostic(session, &env).await
             }
         }
     }

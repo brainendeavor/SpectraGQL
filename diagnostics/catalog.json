@@ -220,6 +220,400 @@
       "deprecated_by": null,
       "order": 80,
       "docs_url": "https://fullspectra.io/x/err/GQL-CFG-0008"
+    },
+    {
+      "code": "GQL-AUTH-0001",
+      "slug": "gql-auth-0001",
+      "domain": "auth",
+      "kind": "error",
+      "severity": "error",
+      "retryable": false,
+      "http_status": 401,
+      "stage": "HTTP 401 (Edge Auth)",
+      "title": "Authentication Required or Invalid Token",
+      "nature": "The request did not present a valid JWT or service token required by the route or upstream zero-trust policy.",
+      "default_hint": "Include a valid Authorization: Bearer <token> header signed by a configured JWKS/JWT issuer or active service token.",
+      "causes": [
+        "Missing Authorization header on a protected operation or upstream.",
+        "Expired, malformed, or untrusted JWT signature.",
+        "Revoked or expired SpectraGQL service token."
+      ],
+      "remediation": [
+        "Obtain a fresh token from your identity provider or mint a service token via SpectraConsole -> Service Tokens.",
+        "Verify JWT issuer/audience/JWKS configuration in spectra.toml."
+      ],
+      "verification": "Retry the request with a valid Bearer token and confirm HTTP 200.",
+      "related": [
+        "GQL-AUTH-0002",
+        "GQL-AUTH-0003"
+      ],
+      "deprecated_by": null,
+      "order": 110,
+      "docs_url": "https://fullspectra.io/x/err/GQL-AUTH-0001"
+    },
+    {
+      "code": "GQL-AUTH-0002",
+      "slug": "gql-auth-0002",
+      "domain": "auth",
+      "kind": "error",
+      "severity": "error",
+      "retryable": false,
+      "http_status": 403,
+      "stage": "HTTP 403 (Edge RBAC)",
+      "title": "Insufficient Role or Permission",
+      "nature": "The authenticated caller's roles or scopes do not authorize this operation or upstream.",
+      "default_hint": "Grant the required role/scope to the caller's JWT claims or service token policy.",
+      "causes": [
+        "Caller JWT lacks the required role in the RBAC policy.",
+        "Service token is scoped to a different app, upstream, or operation."
+      ],
+      "remediation": [
+        "Inspect the operation's RBAC/upstream role requirements in spectra.toml.",
+        "Issue a token with the required role or update the service token scope."
+      ],
+      "verification": "Retry with an authorized principal and confirm the operation succeeds.",
+      "related": [
+        "GQL-AUTH-0001",
+        "GQL-AUTH-0003"
+      ],
+      "deprecated_by": null,
+      "order": 120,
+      "docs_url": "https://fullspectra.io/x/err/GQL-AUTH-0002"
+    },
+    {
+      "code": "GQL-AUTH-0003",
+      "slug": "gql-auth-0003",
+      "domain": "auth",
+      "kind": "error",
+      "severity": "error",
+      "retryable": false,
+      "http_status": 403,
+      "stage": "HTTP 403 (Zero-Trust Upstream)",
+      "title": "Upstream Zero-Trust Access or CIDR Denied",
+      "nature": "SpectraGQL blocked access to the target upstream because the client IP or access policy did not satisfy the upstream's zero-trust rules.",
+      "default_hint": "Verify the client IP is in the upstream's allowed_cidrs list and meets the upstream's access policy.",
+      "causes": [
+        "Client source IP is outside the upstream's configured allowed_cidrs.",
+        "Upstream access policy denies external or unauthenticated traffic."
+      ],
+      "remediation": [
+        "Add the caller's CIDR block to [upstreams.<name>].allowed_cidrs in spectra.toml if traffic is legitimately authorized.",
+        "Route internal service traffic over the private network."
+      ],
+      "verification": "Retry from an allowed CIDR and confirm the upstream responds.",
+      "related": [
+        "GQL-AUTH-0001",
+        "GQL-AUTH-0002"
+      ],
+      "deprecated_by": null,
+      "order": 130,
+      "docs_url": "https://fullspectra.io/x/err/GQL-AUTH-0003"
+    },
+    {
+      "code": "GQL-REQ-0001",
+      "slug": "gql-req-0001",
+      "domain": "req",
+      "kind": "error",
+      "severity": "error",
+      "retryable": false,
+      "http_status": 400,
+      "stage": "HTTP 400 (Request Parse)",
+      "title": "Invalid GraphQL Syntax or UTF-8 Payload",
+      "nature": "The incoming request body could not be decoded as valid UTF-8 or failed GraphQL document parsing.",
+      "default_hint": "Fix GraphQL query syntax or ensure the JSON body is valid UTF-8 with a well-formed 'query' field.",
+      "causes": [
+        "Syntax error in the GraphQL document (missing braces, invalid tokens).",
+        "Malformed JSON envelope or non-UTF-8 bytes in request body."
+      ],
+      "remediation": [
+        "Validate the GraphQL query syntax locally before sending.",
+        "Ensure Content-Type: application/json and UTF-8 encoding."
+      ],
+      "verification": "Re-send the corrected query and confirm HTTP 200.",
+      "related": [
+        "GQL-REQ-0002",
+        "GQL-REQ-0005"
+      ],
+      "deprecated_by": null,
+      "order": 210,
+      "docs_url": "https://fullspectra.io/x/err/GQL-REQ-0001"
+    },
+    {
+      "code": "GQL-REQ-0002",
+      "slug": "gql-req-0002",
+      "domain": "req",
+      "kind": "error",
+      "severity": "error",
+      "retryable": false,
+      "http_status": 413,
+      "stage": "HTTP 413 (Edge Limit)",
+      "title": "Request Payload Exceeds Size Limit",
+      "nature": "The incoming HTTP request body exceeded SpectraGQL's maximum allowed payload size (10 MB).",
+      "default_hint": "Reduce the GraphQL variables or batch payload size below the 10 MB edge limit.",
+      "causes": [
+        "Large inline base64 blobs or oversized batch mutation arrays sent through the gateway."
+      ],
+      "remediation": [
+        "Upload binary assets directly to object storage (S3/R2) using presigned URLs instead of inline GraphQL variables.",
+        "Paginate or chunk bulk mutation inputs."
+      ],
+      "verification": "Send a payload under 10 MB and confirm the gateway accepts it.",
+      "related": [
+        "GQL-REQ-0001"
+      ],
+      "deprecated_by": null,
+      "order": 220,
+      "docs_url": "https://fullspectra.io/x/err/GQL-REQ-0002"
+    },
+    {
+      "code": "GQL-REQ-0003",
+      "slug": "gql-req-0003",
+      "domain": "req",
+      "kind": "error",
+      "severity": "warning",
+      "retryable": true,
+      "http_status": 409,
+      "stage": "HTTP 409 (Idempotency)",
+      "title": "Mutation Idempotency Conflict",
+      "nature": "A mutation with the same idempotency key is already in flight or collided with an active command.",
+      "default_hint": "Wait for the in-flight command to complete or generate a new UUIDv7 idempotency key for a distinct mutation.",
+      "causes": [
+        "Concurrent client retry using the same Idempotency-Key while the first mutation is still executing."
+      ],
+      "remediation": [
+        "Back off and poll the original commandId/trace_id before retrying.",
+        "Use a unique Idempotency-Key per logical user action."
+      ],
+      "verification": "Confirm the original command completed in SpectraConsole -> Causal Traces.",
+      "related": [
+        "GQL-RUN-0001"
+      ],
+      "deprecated_by": null,
+      "order": 230,
+      "docs_url": "https://fullspectra.io/x/err/GQL-REQ-0003"
+    },
+    {
+      "code": "GQL-REQ-0004",
+      "slug": "gql-req-0004",
+      "domain": "req",
+      "kind": "error",
+      "severity": "error",
+      "retryable": false,
+      "http_status": 403,
+      "stage": "HTTP 403 (Route Policy)",
+      "title": "Operation Route Disabled by Gateway Policy",
+      "nature": "The matched GraphQL operation or route is explicitly disabled (enabled = false) in spectra.toml.",
+      "default_hint": "Enable the route in spectra.toml (or via SpectraConsole -> Configuration) if this operation should be exposed.",
+      "causes": [
+        "Deployment or administrative routes default to enabled = false.",
+        "An operator disabled the route during maintenance or incident response."
+      ],
+      "remediation": [
+        "Set enabled = true on the target [[routes]] entry in spectra.toml and hot-reload via POST /admin/api/v1/config/reload."
+      ],
+      "verification": "Verify the route shows enabled in SpectraConsole -> Routes & Upstreams.",
+      "related": [
+        "GQL-DEP-0001"
+      ],
+      "deprecated_by": null,
+      "order": 240,
+      "docs_url": "https://fullspectra.io/x/err/GQL-REQ-0004"
+    },
+    {
+      "code": "GQL-REQ-0005",
+      "slug": "gql-req-0005",
+      "domain": "req",
+      "kind": "error",
+      "severity": "error",
+      "retryable": false,
+      "http_status": 415,
+      "stage": "HTTP 415/400 (Protocol Headers)",
+      "title": "Invalid Content-Type or WebSocket Handshake Rejected",
+      "nature": "The request did not supply an accepted Content-Type header or failed WebSocket subscription upgrade validation.",
+      "default_hint": "Send Content-Type: application/json for GraphQL HTTP requests, or valid Origin and Sec-WebSocket-Key headers for subscriptions.",
+      "causes": [
+        "Missing or unsupported Content-Type header on a GraphQL POST request.",
+        "Disallowed Origin header or missing Sec-WebSocket-Key on a WebSocket upgrade."
+      ],
+      "remediation": [
+        "Set Content-Type: application/json on GraphQL requests.",
+        "Configure allowed WebSocket origins in spectra.toml if connecting from a browser."
+      ],
+      "verification": "Retry with valid protocol headers and confirm HTTP 200 or 101 Switching Protocols.",
+      "related": [
+        "GQL-REQ-0001"
+      ],
+      "deprecated_by": null,
+      "order": 250,
+      "docs_url": "https://fullspectra.io/x/err/GQL-REQ-0005"
+    },
+    {
+      "code": "GQL-RUN-0001",
+      "slug": "gql-run-0001",
+      "domain": "run",
+      "kind": "error",
+      "severity": "critical",
+      "retryable": true,
+      "http_status": 503,
+      "stage": "HTTP 503 (Mode B Dispatch)",
+      "title": "Mode B Event-Sink Dispatch Failed",
+      "nature": "SpectraGQL accepted the Mode B mutation at the edge but failed to publish the command envelope to the configured event sink (NATS, Kafka, Redis, Iggy, or SierraDB).",
+      "default_hint": "Check event sink connectivity and broker health in SpectraConsole -> Routes & Upstreams -> Event Sink, then retry with the same Idempotency-Key.",
+      "causes": [
+        "Event broker (NATS JetStream, Kafka, Redis Streams) is unreachable, restarting, or rejecting writes.",
+        "Stream/topic quota exceeded or authentication credentials expired."
+      ],
+      "remediation": [
+        "Inspect GET /admin/api/v1/eventsink for broker connection and stream status.",
+        "Verify broker health and retry the mutation safely using the same Idempotency-Key."
+      ],
+      "verification": "Confirm GET /admin/api/v1/eventsink reports status='online' and a test mutation returns ACCEPTED.",
+      "related": [
+        "GQL-CFG-0007",
+        "GQL-REQ-0003"
+      ],
+      "deprecated_by": null,
+      "order": 310,
+      "docs_url": "https://fullspectra.io/x/err/GQL-RUN-0001"
+    },
+    {
+      "code": "GQL-RUN-0002",
+      "slug": "gql-run-0002",
+      "domain": "run",
+      "kind": "error",
+      "severity": "error",
+      "retryable": true,
+      "http_status": 502,
+      "stage": "HTTP 502 (Upstream Proxy)",
+      "title": "Upstream Service Unreachable or No Route Available",
+      "nature": "SpectraGQL could not route or connect to the configured upstream service for this request.",
+      "default_hint": "Verify the upstream service is running and trigger POST /admin/api/v1/dns/rescan if its internal IP changed.",
+      "causes": [
+        "Upstream container crashed, is still booting, or has no healthy resolved IP addresses.",
+        "No upstream configured for the requested app or route."
+      ],
+      "remediation": [
+        "Check upstream health in SpectraConsole -> Routes & Upstreams -> Upstreams & DNS.",
+        "Trigger POST /admin/api/v1/dns/rescan after upstream deploys."
+      ],
+      "verification": "Confirm the upstream resolves cleanly in /admin/api/v1/dns and proxies HTTP 200.",
+      "related": [
+        "GQL-CFG-0006"
+      ],
+      "deprecated_by": null,
+      "order": 320,
+      "docs_url": "https://fullspectra.io/x/err/GQL-RUN-0002"
+    },
+    {
+      "code": "GQL-RUN-0003",
+      "slug": "gql-run-0003",
+      "domain": "run",
+      "kind": "error",
+      "severity": "error",
+      "retryable": true,
+      "http_status": 503,
+      "stage": "HTTP 503/504 (WASM Interceptor)",
+      "title": "WASM Edge Interceptor Failed, Timed Out, or Circuit Open",
+      "nature": "A configured WebAssembly edge interceptor plugin trapped, timed out, was missing, or had its circuit breaker tripped open.",
+      "default_hint": "Inspect SpectraGQL logs for the failing WASM plugin and verify its timeout/circuit-breaker settings.",
+      "causes": [
+        "WASM interceptor exceeded its execution deadline or trapped at runtime.",
+        "Repeated failures tripped the WASM interceptor circuit breaker open.",
+        "Configured WASM plugin file is missing."
+      ],
+      "remediation": [
+        "Inspect the causal trace and SpectraGQL logs for the plugin name and trap reason.",
+        "Fix or roll back the WASM interceptor binary and reload configuration."
+      ],
+      "verification": "Confirm the WASM interceptor executes cleanly and circuit state returns to closed.",
+      "related": [
+        "GQL-SEC-0002"
+      ],
+      "deprecated_by": null,
+      "order": 330,
+      "docs_url": "https://fullspectra.io/x/err/GQL-RUN-0003"
+    },
+    {
+      "code": "GQL-DEP-0001",
+      "slug": "gql-dep-0001",
+      "domain": "dep",
+      "kind": "error",
+      "severity": "warning",
+      "retryable": false,
+      "http_status": 403,
+      "stage": "HTTP 403 (Deploy Killswitch)",
+      "title": "Remote Fluxcell Deployment Locked Down",
+      "nature": "A deployment mutation (deployFluxcell, activateFluxcell, removeFluxcell) was blocked because the gateway's emergency deployment lockdown killswitch is active.",
+      "default_hint": "Lift the deployment lockdown via SpectraConsole -> Security or restart the gateway after incident review.",
+      "causes": [
+        "An administrator triggered POST /admin/api/v1/security/lockdown or disabled external_deploy_enabled/dev_upload_enabled."
+      ],
+      "remediation": [
+        "Verify whether an active security lockdown is intentional before re-enabling deployments.",
+        "Re-enable deployment killswitches via configuration reload or restart once cleared."
+      ],
+      "verification": "Confirm GET /admin/api/v1/security reports deployment killswitches enabled.",
+      "related": [
+        "GQL-CFG-0003",
+        "GQL-REQ-0004"
+      ],
+      "deprecated_by": null,
+      "order": 410,
+      "docs_url": "https://fullspectra.io/x/err/GQL-DEP-0001"
+    },
+    {
+      "code": "GQL-SEC-0001",
+      "slug": "gql-sec-0001",
+      "domain": "sec",
+      "kind": "error",
+      "severity": "critical",
+      "retryable": false,
+      "http_status": 500,
+      "stage": "HTTP 500 (Response Guard)",
+      "title": "Sensitive Response Data Leak Prevented",
+      "nature": "SpectraGQL's response interceptor blocked an upstream payload because it matched a sensitive data leak prevention rule.",
+      "default_hint": "Inspect the upstream resolver to remove leaked secrets, tokens, or PII from the response payload.",
+      "causes": [
+        "An upstream GraphQL/REST resolver accidentally serialized credentials, API keys, or restricted PII fields."
+      ],
+      "remediation": [
+        "Audit the upstream query/resolver identified by the trace_id and strip sensitive fields from the response schema."
+      ],
+      "verification": "Re-run the query after fixing the upstream resolver and confirm it passes without triggering DATA_LEAK_PREVENTED.",
+      "related": [
+        "GQL-SEC-0002"
+      ],
+      "deprecated_by": null,
+      "order": 510,
+      "docs_url": "https://fullspectra.io/x/err/GQL-SEC-0001"
+    },
+    {
+      "code": "GQL-SEC-0002",
+      "slug": "gql-sec-0002",
+      "domain": "sec",
+      "kind": "error",
+      "severity": "error",
+      "retryable": false,
+      "http_status": 403,
+      "stage": "HTTP 403 (CEL/ABAC Policy)",
+      "title": "Edge Policy Interceptor Rejected Request",
+      "nature": "A configured CEL/ABAC edge policy rule evaluated to false or failed evaluation and rejected the request.",
+      "default_hint": "Inspect the rejected operation and caller claims against the configured CEL policy rule in spectra.toml.",
+      "causes": [
+        "Request arguments, headers, or JWT claims violated a configured CEL/ABAC policy expression."
+      ],
+      "remediation": [
+        "Check the rejection reason and trace_id in SpectraConsole -> Live Traffic.",
+        "Adjust the request or update the CEL rule in spectra.toml if policy intent changed."
+      ],
+      "verification": "Confirm compliant requests pass the CEL interceptor with HTTP 200.",
+      "related": [
+        "GQL-AUTH-0001",
+        "GQL-AUTH-0002"
+      ],
+      "deprecated_by": null,
+      "order": 520,
+      "docs_url": "https://fullspectra.io/x/err/GQL-SEC-0002"
     }
   ]
 }

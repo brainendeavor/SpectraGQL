@@ -135,10 +135,20 @@ impl StrategyRouter {
             "access-control-expose-headers",
             "x-spectra-request-id, x-spectra-hlc, x-spectra-dispatch, x-spectra-idempotent-replay",
         );
-        let _ = header.insert_header(REQUEST_ID_HEADER, ctx.proxy_context.request_id.to_string());
+        let trace_id = ctx.proxy_context.request_id.to_string();
+        let _ = header.insert_header(REQUEST_ID_HEADER, &trace_id);
+        let _ = header.insert_header(crate::core::error_codes::HEADER_TRACE_ID, &trace_id);
         let _ = header.insert_header("x-spectra-hlc", ctx.proxy_context.hlc.to_compact_string());
         if !dispatch_ok {
             let _ = header.insert_header("x-spectra-dispatch", "failed");
+            let _ = header.insert_header(
+                crate::core::error_codes::HEADER_DIAGNOSTIC_SCHEMA,
+                crate::core::error_codes::DIAGNOSTIC_ENVELOPE_SCHEMA,
+            );
+            let _ = header.insert_header(
+                crate::core::error_codes::HEADER_ERROR_CODE,
+                crate::core::error_codes::GQL_RUN_0001.code,
+            );
         }
 
         if let Err(e) = session.write_response_header(Box::new(header), false).await {

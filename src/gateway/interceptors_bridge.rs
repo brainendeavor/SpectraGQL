@@ -317,12 +317,29 @@ impl CompositeServiceProxy {
                     self.idempotency_engine.remove(&key).await;
                 }
 
+                let trace_id = ctx.proxy_context.request_id.to_string();
+                let hlc = ctx.proxy_context.hlc.to_compact_string();
+                let diag_def = match code {
+                    "UPSTREAM_AUTH_REQUIRED" => &crate::core::error_codes::GQL_AUTH_0001,
+                    "UPSTREAM_ROLE_DENIED" => &crate::core::error_codes::GQL_AUTH_0002,
+                    _ => &crate::core::error_codes::GQL_AUTH_0003,
+                };
+                let diag_env = diag_def
+                    .envelope(&reason)
+                    .with_http_status(status_code)
+                    .with_trace_id(&trace_id)
+                    .with_hlc(&hlc)
+                    .with_context(serde_json::json!({ "upstream": pool_name, "code": code }));
                 let err_json = serde_json::json!({
                     "errors": [{
                         "message": reason,
                         "extensions": {
                             "code": code,
                             "upstream": pool_name,
+                            "trace_id": trace_id,
+                            "hlc": hlc,
+                            "schema": crate::core::error_codes::DIAGNOSTIC_ENVELOPE_SCHEMA,
+                            "diagnostic": diag_env.to_diagnostic_value(),
                         }
                     }]
                 });
@@ -330,14 +347,17 @@ impl CompositeServiceProxy {
                 let mut header = pingora::http::ResponseHeader::build(status_code, None)?;
                 let _ = header.insert_header("content-type", "application/json");
                 let _ = header.insert_header("content-length", err_bytes.len().to_string());
+                let _ = header.insert_header(REQUEST_ID_HEADER, &trace_id);
+                let _ = header.insert_header(crate::core::error_codes::HEADER_TRACE_ID, &trace_id);
                 let _ = header.insert_header(
-                    REQUEST_ID_HEADER,
-                    ctx.proxy_context.request_id.to_string(),
+                    crate::core::error_codes::HEADER_DIAGNOSTIC_SCHEMA,
+                    crate::core::error_codes::DIAGNOSTIC_ENVELOPE_SCHEMA,
                 );
                 let _ = header.insert_header(
-                    "x-spectra-hlc",
-                    ctx.proxy_context.hlc.to_compact_string(),
+                    crate::core::error_codes::HEADER_ERROR_CODE,
+                    diag_def.code,
                 );
+                let _ = header.insert_header("x-spectra-hlc", &hlc);
                 if let Err(e) = session.write_response_header(Box::new(header), false).await {
                     log::debug!("Client disconnected before Zero-Trust rejection header write: {}", e);
                     return Ok(true);

@@ -121,11 +121,14 @@ impl RequestInterceptor for HeaderValidationInterceptor {
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("");
             if !content_type.contains("application/json") {
-                return InterceptorVerdict::Reject(InterceptorRejection::new(
-                    http::StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                    "INVALID_CONTENT_TYPE",
-                    "Content-Type must be application/json",
-                ));
+                return InterceptorVerdict::Reject(
+                    InterceptorRejection::new(
+                        http::StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                        "INVALID_CONTENT_TYPE",
+                        "Content-Type must be application/json",
+                    )
+                    .with_diagnostic(&crate::core::error_codes::GQL_REQ_0005),
+                );
             }
         }
         InterceptorVerdict::Pass
@@ -211,11 +214,14 @@ impl RequestInterceptor for DeployAuthInterceptor {
         if !EXTERNAL_DEPLOY_ENABLED.load(Ordering::Relaxed)
             || !DEV_UPLOAD_ENABLED.load(Ordering::Relaxed)
         {
-            return InterceptorVerdict::Reject(InterceptorRejection::new(
-                http::StatusCode::FORBIDDEN,
-                "DEPLOY_LOCKED_DOWN",
-                "Deployment operations are currently locked down via security killswitch",
-            ));
+            return InterceptorVerdict::Reject(
+                InterceptorRejection::new(
+                    http::StatusCode::FORBIDDEN,
+                    "DEPLOY_LOCKED_DOWN",
+                    "Deployment operations are currently locked down via security killswitch",
+                )
+                .with_diagnostic(&crate::core::error_codes::GQL_DEP_0001),
+            );
         }
 
         let expected = match &self.deploy_token {

@@ -71,9 +71,19 @@ impl GraphQLErrorResponse {
             Some(k) => format!("A mutation with idempotency key '{}' is currently in flight", k),
             None => "A mutation with idempotency key is currently in flight".to_string(),
         };
+        let diag_env = crate::core::error_codes::GQL_REQ_0003
+            .envelope(&msg)
+            .with_hlc(conflict_hlc.to_compact_string());
         let err = GraphQLError::new(msg)
             .with_code("CONFLICT")
-            .with_extension("hlc", serde_json::Value::String(conflict_hlc.to_compact_string()));
+            .with_extension("hlc", serde_json::Value::String(conflict_hlc.to_compact_string()))
+            .with_extension(
+                "schema",
+                serde_json::Value::String(
+                    crate::core::error_codes::DIAGNOSTIC_ENVELOPE_SCHEMA.to_string(),
+                ),
+            )
+            .with_extension("diagnostic", diag_env.to_diagnostic_value());
         Self::single(err)
     }
 
