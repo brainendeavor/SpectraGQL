@@ -614,6 +614,117 @@
       "deprecated_by": null,
       "order": 520,
       "docs_url": "https://fullspectra.io/x/err/GQL-SEC-0002"
+    },
+    {
+      "code": "GQL-ALT-0001",
+      "slug": "gql-alt-0001",
+      "domain": "alt",
+      "kind": "alert",
+      "severity": "critical",
+      "retryable": true,
+      "http_status": null,
+      "stage": "Event Sink Alert (Consumer Lag)",
+      "title": "Broker Consumer Group Stalled (High Pending Lag)",
+      "nature": "An event-sink consumer group has accumulated more than 1,000 pending unacknowledged messages.",
+      "default_hint": "Inspect downstream SpectraFlux or BYOW worker health, concurrency, and database bottlenecks.",
+      "causes": [
+        "Downstream consumer workers crashed, scaled to zero, or are blocked on slow database writes."
+      ],
+      "remediation": [
+        "Inspect GET /admin/api/v1/eventsink and GET /admin/api/v1/workers in SpectraConsole.",
+        "Scale consumer workers or fix the failing Fluxcell/database bottleneck."
+      ],
+      "verification": "Confirm consumer status transitions from 'stalled' to 'healthy' in /admin/api/v1/eventsink.",
+      "related": [
+        "GQL-ALT-0002",
+        "GQL-ALT-0003"
+      ],
+      "deprecated_by": null,
+      "order": 610,
+      "docs_url": "https://fullspectra.io/x/err/GQL-ALT-0001"
+    },
+    {
+      "code": "GQL-ALT-0002",
+      "slug": "gql-alt-0002",
+      "domain": "alt",
+      "kind": "alert",
+      "severity": "warning",
+      "retryable": true,
+      "http_status": null,
+      "stage": "Event Sink Alert (Redeliveries)",
+      "title": "Broker Consumer Redelivery Storm Detected",
+      "nature": "A consumer group is experiencing repeated message redeliveries (num_redelivered > 0), indicating downstream processing failures or ACK timeouts.",
+      "default_hint": "Inspect SpectraFlux failed traces and DLQ events to identify poison messages or transient timeouts.",
+      "causes": [
+        "Fluxcell execution traps, timeouts, or downstream database errors causing NACK/retry loops."
+      ],
+      "remediation": [
+        "Open SpectraFlux -> Traces in SpectraConsole to inspect failing commandIds.",
+        "Fix the failing handler or allow poison messages to route to DLQ."
+      ],
+      "verification": "Confirm num_redelivered stops increasing and consumer status returns to 'healthy'.",
+      "related": [
+        "GQL-ALT-0001",
+        "FLUX-RUN-0005"
+      ],
+      "deprecated_by": null,
+      "order": 620,
+      "docs_url": "https://fullspectra.io/x/err/GQL-ALT-0002"
+    },
+    {
+      "code": "GQL-ALT-0003",
+      "slug": "gql-alt-0003",
+      "domain": "alt",
+      "kind": "alert",
+      "severity": "warning",
+      "retryable": true,
+      "http_status": null,
+      "stage": "Worker Registry Alert (Heartbeat)",
+      "title": "Registered Worker Heartbeat Offline",
+      "nature": "A registered telemetry worker missed its 15-second heartbeat liveness window and was marked offline.",
+      "default_hint": "Check whether the worker container restarted, crashed, or lost connectivity to SPECTRA_ADMIN_URL.",
+      "causes": [
+        "Worker process exited, OOM-killed, or cannot reach SpectraGQL's admin endpoint."
+      ],
+      "remediation": [
+        "Inspect container logs for the affected worker and verify SPECTRA_ADMIN_URL / SPECTRA_ADMIN_TOKEN."
+      ],
+      "verification": "Confirm the worker returns to 'online' in GET /admin/api/v1/workers.",
+      "related": [
+        "GQL-CFG-0008",
+        "GQL-ALT-0001"
+      ],
+      "deprecated_by": null,
+      "order": 630,
+      "docs_url": "https://fullspectra.io/x/err/GQL-ALT-0003"
+    },
+    {
+      "code": "GQL-ALT-0004",
+      "slug": "gql-alt-0004",
+      "domain": "alt",
+      "kind": "alert",
+      "severity": "warning",
+      "retryable": true,
+      "http_status": null,
+      "stage": "DNS Refresh Alert",
+      "title": "Configured Upstream DNS Unresolved",
+      "nature": "One or more upstream hostnames configured in spectra.toml failed DNS resolution or returned zero IP addresses.",
+      "default_hint": "Verify the upstream service is deployed on the private network and trigger POST /admin/api/v1/dns/rescan.",
+      "causes": [
+        "Upstream container is stopped or internal DNS hostname is misspelled."
+      ],
+      "remediation": [
+        "Check GET /admin/api/v1/dns for the failing upstream hostname.",
+        "Trigger POST /admin/api/v1/dns/rescan once the upstream service is running."
+      ],
+      "verification": "Confirm resolved=true for all upstreams in GET /admin/api/v1/dns.",
+      "related": [
+        "GQL-CFG-0006",
+        "GQL-RUN-0002"
+      ],
+      "deprecated_by": null,
+      "order": 640,
+      "docs_url": "https://fullspectra.io/x/err/GQL-ALT-0004"
     }
   ]
 }

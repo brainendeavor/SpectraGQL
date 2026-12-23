@@ -49,6 +49,16 @@ impl ConsumerMetrics {
             "healthy".to_string()
         }
     }
+
+    pub fn compute_alert_code(&self) -> Option<&'static str> {
+        if self.num_redelivered > 0 {
+            Some(crate::core::error_codes::GQL_ALT_0002.code)
+        } else if self.num_pending > 1000 {
+            Some(crate::core::error_codes::GQL_ALT_0001.code)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

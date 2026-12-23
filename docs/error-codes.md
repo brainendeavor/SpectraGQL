@@ -29,6 +29,10 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 | [`GQL-DEP-0001`](#gql-dep-0001) | `dep` | `error` | `warning` | HTTP 403 (Deploy Killswitch) | Remote Fluxcell Deployment Locked Down |
 | [`GQL-SEC-0001`](#gql-sec-0001) | `sec` | `error` | `critical` | HTTP 500 (Response Guard) | Sensitive Response Data Leak Prevented |
 | [`GQL-SEC-0002`](#gql-sec-0002) | `sec` | `error` | `error` | HTTP 403 (CEL/ABAC Policy) | Edge Policy Interceptor Rejected Request |
+| [`GQL-ALT-0001`](#gql-alt-0001) | `alt` | `alert` | `critical` | Event Sink Alert (Consumer Lag) | Broker Consumer Group Stalled (High Pending Lag) |
+| [`GQL-ALT-0002`](#gql-alt-0002) | `alt` | `alert` | `warning` | Event Sink Alert (Redeliveries) | Broker Consumer Redelivery Storm Detected |
+| [`GQL-ALT-0003`](#gql-alt-0003) | `alt` | `alert` | `warning` | Worker Registry Alert (Heartbeat) | Registered Worker Heartbeat Offline |
+| [`GQL-ALT-0004`](#gql-alt-0004) | `alt` | `alert` | `warning` | DNS Refresh Alert | Configured Upstream DNS Unresolved |
 
 ---
 
@@ -515,4 +519,91 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 **Verification:** Confirm compliant requests pass the CEL interceptor with HTTP 200.
 
 **Related:** [`GQL-AUTH-0001`](https://fullspectra.io/x/err/GQL-AUTH-0001), [`GQL-AUTH-0002`](https://fullspectra.io/x/err/GQL-AUTH-0002)
+
+---
+
+<a id="gql-alt-0001"></a>
+
+### `GQL-ALT-0001` — Broker Consumer Group Stalled (High Pending Lag)
+
+- **Domain:** `alt` | **Kind:** `alert` | **Severity:** `critical` | **Retryable:** `true` | **HTTP Status:** `N/A` | **Stage:** Event Sink Alert (Consumer Lag)
+- **Permalink:** https://fullspectra.io/x/err/GQL-ALT-0001
+
+**Nature:** An event-sink consumer group has accumulated more than 1,000 pending unacknowledged messages.
+
+**Common Causes:**
+- Downstream consumer workers crashed, scaled to zero, or are blocked on slow database writes.
+
+**Remediation:**
+- Inspect GET /admin/api/v1/eventsink and GET /admin/api/v1/workers in SpectraConsole.
+- Scale consumer workers or fix the failing Fluxcell/database bottleneck.
+
+**Verification:** Confirm consumer status transitions from 'stalled' to 'healthy' in /admin/api/v1/eventsink.
+
+**Related:** [`GQL-ALT-0002`](https://fullspectra.io/x/err/GQL-ALT-0002), [`GQL-ALT-0003`](https://fullspectra.io/x/err/GQL-ALT-0003)
+
+---
+
+<a id="gql-alt-0002"></a>
+
+### `GQL-ALT-0002` — Broker Consumer Redelivery Storm Detected
+
+- **Domain:** `alt` | **Kind:** `alert` | **Severity:** `warning` | **Retryable:** `true` | **HTTP Status:** `N/A` | **Stage:** Event Sink Alert (Redeliveries)
+- **Permalink:** https://fullspectra.io/x/err/GQL-ALT-0002
+
+**Nature:** A consumer group is experiencing repeated message redeliveries (num_redelivered > 0), indicating downstream processing failures or ACK timeouts.
+
+**Common Causes:**
+- Fluxcell execution traps, timeouts, or downstream database errors causing NACK/retry loops.
+
+**Remediation:**
+- Open SpectraFlux -> Traces in SpectraConsole to inspect failing commandIds.
+- Fix the failing handler or allow poison messages to route to DLQ.
+
+**Verification:** Confirm num_redelivered stops increasing and consumer status returns to 'healthy'.
+
+**Related:** [`GQL-ALT-0001`](https://fullspectra.io/x/err/GQL-ALT-0001), [`FLUX-RUN-0005`](https://fullspectra.io/x/err/FLUX-RUN-0005)
+
+---
+
+<a id="gql-alt-0003"></a>
+
+### `GQL-ALT-0003` — Registered Worker Heartbeat Offline
+
+- **Domain:** `alt` | **Kind:** `alert` | **Severity:** `warning` | **Retryable:** `true` | **HTTP Status:** `N/A` | **Stage:** Worker Registry Alert (Heartbeat)
+- **Permalink:** https://fullspectra.io/x/err/GQL-ALT-0003
+
+**Nature:** A registered telemetry worker missed its 15-second heartbeat liveness window and was marked offline.
+
+**Common Causes:**
+- Worker process exited, OOM-killed, or cannot reach SpectraGQL's admin endpoint.
+
+**Remediation:**
+- Inspect container logs for the affected worker and verify SPECTRA_ADMIN_URL / SPECTRA_ADMIN_TOKEN.
+
+**Verification:** Confirm the worker returns to 'online' in GET /admin/api/v1/workers.
+
+**Related:** [`GQL-CFG-0008`](https://fullspectra.io/x/err/GQL-CFG-0008), [`GQL-ALT-0001`](https://fullspectra.io/x/err/GQL-ALT-0001)
+
+---
+
+<a id="gql-alt-0004"></a>
+
+### `GQL-ALT-0004` — Configured Upstream DNS Unresolved
+
+- **Domain:** `alt` | **Kind:** `alert` | **Severity:** `warning` | **Retryable:** `true` | **HTTP Status:** `N/A` | **Stage:** DNS Refresh Alert
+- **Permalink:** https://fullspectra.io/x/err/GQL-ALT-0004
+
+**Nature:** One or more upstream hostnames configured in spectra.toml failed DNS resolution or returned zero IP addresses.
+
+**Common Causes:**
+- Upstream container is stopped or internal DNS hostname is misspelled.
+
+**Remediation:**
+- Check GET /admin/api/v1/dns for the failing upstream hostname.
+- Trigger POST /admin/api/v1/dns/rescan once the upstream service is running.
+
+**Verification:** Confirm resolved=true for all upstreams in GET /admin/api/v1/dns.
+
+**Related:** [`GQL-CFG-0006`](https://fullspectra.io/x/err/GQL-CFG-0006), [`GQL-RUN-0002`](https://fullspectra.io/x/err/GQL-RUN-0002)
 
