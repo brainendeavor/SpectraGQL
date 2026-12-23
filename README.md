@@ -138,6 +138,8 @@ SpectraGQL enforces sub-microsecond authentication and authorization at the netw
 - **[Architecture & Strategy](docs/architecture-and-strategy.md)**: Deep dive into the Pingora pipeline, filter architecture, and design patterns.
 - **[Modes of Operation](docs/modes-of-operation.md)**: Sequence diagrams and failure policies for Mode A and Mode B.
 - **[Wire-Speed Edge RBAC & ABAC](docs/auth-and-rbac.md)**: Zero-trust edge authentication, declarative operation roles, CEL attributes, and identity header injection.
+- **[Full-Stack AuthN Interoperation Guide](docs/authn-interop.md)**: End-to-end Mermaid diagrams and copy-paste recipes for `SpectraGQL`, `SpectraFlux authn`, External IdPs (Clerk), Upstream Services, `SpectraPG` RLS, and `SpectraConsole`.
+- **[Edge Security Threat Model & Detection Guide](docs/security-threat-model.md)**: 4-dimension threat assessment, `GQL-SEC-*` diagnostic codes, and live `GET /admin/api/v1/security/detections` telemetry.
 - **[Application Integration Guide](docs/app-integration.md)**: Upstream service integration patterns, dynamic DNS re-resolution hooks, and typed context helpers.
 - **[Subscriptions & Realtime](docs/subscriptions-and-realtime.md)**: Reverse event queues, WebSocket (`graphql-ws`) termination, and live updates.
 - **[Local Appliance Setup](docs/dev-appliances.md)**: Quick-start Docker Compose environments for local NATS, Kafka, Redis, and Iggy brokers.

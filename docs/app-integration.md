@@ -203,8 +203,20 @@ app.post("/graphql", async (c) => {
 
 ---
 
-## 5. Security & Authentication
+## 5. Security, Verified Identity & Authentication
 
+### 5.1 Consuming Verified Identity Headers (Zero-Crypto Upstreams)
+When `SpectraGQL` runs an `rbac`/`auth` or `service_tokens` interceptor, it unconditionally strips client-supplied identity headers (`GQL-SEC-0003`) and re-injects verified values on every Mode A upstream request:
+- `x-user-id`: Verified subject (`sub` or `service:<name>`)
+- `x-tenant-id`: Verified tenant/app/org identifier
+- `x-user-roles`: Comma-separated verified roles
+- `x-spectra-app`: Trusted resolved `[[apps]]` identifier
+- `x-spectra-attestation`: Optional HMAC-SHA256 signature (`t=<epoch_s>,v1=<hex>`) when `[upstreams.<name>.access].attestation = true` and `SPECTRA_ATTESTATION_SECRET` is configured.
+
+> [!IMPORTANT]
+> Always deploy upstream services strictly on private mesh networking (`*.railway.internal`, VPC, K8s ClusterIP) with zero public ingress so callers cannot bypass `SpectraGQL` and forge `x-user-*` headers. See [Full-Stack AuthN Interoperation Guide](authn-interop.md) and [Security Threat Model](security-threat-model.md).
+
+### 5.2 Administrative DNS Rescan Auth
 If your SpectraGQL administrative endpoints are protected with an administrative token (`SPECTRA_ADMIN_TOKEN`, `SPECTRA_DEPLOY_TOKEN`, or `[admin] deploy_token = "..."` — see [auth-and-rbac.md](auth-and-rbac.md#52-admin-control-plane-security-admin)):
 
 1. Export the token in your upstream service's environment:
