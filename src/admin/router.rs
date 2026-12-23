@@ -31,6 +31,7 @@ pub enum AdminRoute {
     AsyncApi,
     SecuritySummary,
     SecurityLockdown,
+    DiagnosticsCatalog,
 }
 
 #[derive(Clone)]
@@ -107,6 +108,8 @@ impl AdminRouter {
             ("/admin/api/asyncapi", AdminRoute::AsyncApi),
             ("/admin/api/v1/security", AdminRoute::SecuritySummary),
             ("/admin/api/security", AdminRoute::SecuritySummary),
+            ("/admin/api/v1/diagnostics/catalog", AdminRoute::DiagnosticsCatalog),
+            ("/admin/api/diagnostics/catalog", AdminRoute::DiagnosticsCatalog),
         ];
 
         for (pattern, route) in get_routes {

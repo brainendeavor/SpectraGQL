@@ -261,6 +261,12 @@ impl AdminEngine {
                 AdminRoute::AsyncApi => self.handle_asyncapi(session).await,
                 AdminRoute::SecuritySummary => self.handle_security_summary(session).await,
                 AdminRoute::SecurityLockdown => self.handle_security_lockdown(session).await,
+                AdminRoute::DiagnosticsCatalog => {
+                    let body: serde_json::Value =
+                        serde_json::from_str(crate::core::error_codes::CATALOG_JSON)
+                            .unwrap_or_else(|_| serde_json::json!({}));
+                    self.respond_json(session, 200, &body).await
+                }
             }
         } else {
             self.handle_not_found(session, &path).await

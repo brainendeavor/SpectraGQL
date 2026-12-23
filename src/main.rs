@@ -6,6 +6,14 @@ use spectragql::build_composite_service;
 use spectragql::SpectraConfig;
 
 fn main() -> Result<()> {
+    // Handle `--explain <CODE> [--json]` offline before Pingora parses CLI flags.
+    let raw_args: Vec<String> = std::env::args().collect();
+    if let Some(pos) = raw_args.iter().position(|a| a == "--explain") {
+        let code = raw_args.get(pos + 1).map(|s| s.as_str()).unwrap_or("");
+        let as_json = raw_args.iter().any(|a| a == "--json");
+        std::process::exit(spectragql::core::error_codes::handle_explain_cli(code, as_json));
+    }
+
     env_logger::init();
 
     // Create server configuration

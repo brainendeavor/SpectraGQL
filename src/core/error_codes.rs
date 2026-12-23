@@ -1,27 +1,127 @@
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
-pub const DOCS_BASE_URL: &str = "https://fullspectra.io/docs/errors";
+include!(concat!(env!("OUT_DIR"), "/diagnostics_generated.rs"));
 
-/// Unique configuration & authentication error codes for SpectraGQL (`GQL-CFG-*`).
-pub struct GqlErrorCode {
-    pub code: &'static str,
-    pub title: &'static str,
-    pub default_hint: &'static str,
+pub const DOCS_BASE_URL: &str = SWITCHBOARD_BASE_URL;
+pub const HEADER_DIAGNOSTIC_SCHEMA: &str = "x-spectra-diagnostic-schema";
+pub const HEADER_ERROR_CODE: &str = "x-spectra-error-code";
+pub const HEADER_TRACE_ID: &str = "x-spectra-trace-id";
+pub const HEADER_HLC: &str = "x-spectra-hlc";
+
+pub type GqlErrorCode = DiagnosticDef;
+
+#[derive(Debug, Clone)]
+pub struct DiagnosticEnvelope {
+    def: &'static DiagnosticDef,
+    message: String,
+    hint: Option<String>,
+    http_status: Option<u16>,
+    trace_id: Option<String>,
+    hlc: Option<String>,
+    context: Option<Value>,
 }
 
-impl GqlErrorCode {
+impl DiagnosticEnvelope {
+    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    pub fn with_http_status(mut self, status: u16) -> Self {
+        self.http_status = Some(status);
+        self
+    }
+
+    pub fn with_trace_id(mut self, trace_id: impl Into<String>) -> Self {
+        self.trace_id = Some(trace_id.into());
+        self
+    }
+
+    pub fn with_hlc(mut self, hlc: impl Into<String>) -> Self {
+        self.hlc = Some(hlc.into());
+        self
+    }
+
+    pub fn with_context(mut self, context: Value) -> Self {
+        self.context = Some(context);
+        self
+    }
+
+    pub fn code(&self) -> &'static str {
+        self.def.code
+    }
+
+    pub fn http_status(&self) -> u16 {
+        self.http_status.or(self.def.http_status).unwrap_or(500)
+    }
+
+    pub fn to_diagnostic_value(&self) -> Value {
+        let mut diag = Map::new();
+        diag.insert("code".into(), json!(self.def.code));
+        diag.insert("service".into(), json!(self.def.service));
+        diag.insert("domain".into(), json!(self.def.domain));
+        diag.insert("kind".into(), json!(self.def.kind));
+        diag.insert("severity".into(), json!(self.def.severity));
+        diag.insert("retryable".into(), json!(self.def.retryable));
+        diag.insert("http_status".into(), json!(self.http_status.or(self.def.http_status)));
+        diag.insert("title".into(), json!(self.def.title));
+        diag.insert("message".into(), json!(self.message));
+        diag.insert(
+            "hint".into(),
+            json!(self.hint.as_deref().unwrap_or(self.def.default_hint)),
+        );
+        diag.insert("causes".into(), json!(self.def.causes));
+        diag.insert("remediation".into(), json!(self.def.remediation));
+        diag.insert("verification".into(), json!(self.def.verification));
+        diag.insert("trace_id".into(), json!(self.trace_id));
+        diag.insert("hlc".into(), json!(self.hlc));
+        diag.insert("context".into(), self.context.clone().unwrap_or(Value::Null));
+        diag.insert("related".into(), json!(self.def.related));
+        diag.insert("docs_url".into(), json!(self.def.docs_url));
+        Value::Object(diag)
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "schema": DIAGNOSTIC_ENVELOPE_SCHEMA,
+            "diagnostic": self.to_diagnostic_value(),
+        })
+    }
+
+    pub fn to_graphql_extensions(&self) -> Value {
+        self.to_json()
+    }
+}
+
+pub fn batch_envelope(envelopes: &[DiagnosticEnvelope]) -> Value {
+    let diagnostics: Vec<Value> = envelopes.iter().map(|e| e.to_diagnostic_value()).collect();
+    json!({
+        "schema": DIAGNOSTIC_ENVELOPE_SCHEMA,
+        "diagnostics": diagnostics,
+    })
+}
+
+impl DiagnosticDef {
     pub fn docs_url(&self) -> String {
-        format!("{DOCS_BASE_URL}#{}", self.code.to_ascii_lowercase())
+        self.docs_url.to_string()
+    }
+
+    pub fn envelope(&'static self, message: impl Into<String>) -> DiagnosticEnvelope {
+        DiagnosticEnvelope {
+            def: self,
+            message: message.into(),
+            hint: None,
+            http_status: self.http_status,
+            trace_id: None,
+            hlc: None,
+            context: None,
+        }
     }
 
     pub fn format_log(&self, detail: impl std::fmt::Display) -> String {
         format!(
             "[{}] {}: {} — {} (Docs: {})",
-            self.code,
-            self.title,
-            detail,
-            self.default_hint,
-            self.docs_url()
+            self.code, self.title, detail, self.default_hint, self.docs_url
         )
     }
 
@@ -37,55 +137,160 @@ impl GqlErrorCode {
             "title": self.title,
             "message": message.into(),
             "hint": hint.unwrap_or(self.default_hint),
-            "docs_url": self.docs_url(),
+            "docs_url": self.docs_url,
         })
+    }
+
+    pub fn explain_json(&self) -> Value {
+        json!({
+            "schema": DIAGNOSTIC_CATALOG_SCHEMA,
+            "entry": {
+                "code": self.code,
+                "slug": self.slug,
+                "service": self.service,
+                "service_label": self.service_label,
+                "domain": self.domain,
+                "kind": self.kind,
+                "severity": self.severity,
+                "retryable": self.retryable,
+                "http_status": self.http_status,
+                "stage": self.stage,
+                "title": self.title,
+                "nature": self.nature,
+                "default_hint": self.default_hint,
+                "causes": self.causes,
+                "remediation": self.remediation,
+                "verification": self.verification,
+                "related": self.related,
+                "deprecated_by": self.deprecated_by,
+                "docs_url": self.docs_url,
+            }
+        })
+    }
+
+    pub fn format_explain(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&format!("[{}] {}\n", self.code, self.title));
+        out.push_str(&format!(
+            "Service: {} | Domain: {} | Kind: {} | Severity: {} | Retryable: {} | Stage: {}\n",
+            self.service_label, self.domain, self.kind, self.severity, self.retryable, self.stage
+        ));
+        if let Some(status) = self.http_status {
+            out.push_str(&format!("HTTP Status: {}\n", status));
+        }
+        out.push_str(&format!("Permalink: {}\n", self.docs_url));
+        if let Some(dep) = self.deprecated_by {
+            out.push_str(&format!("Deprecated By: {}\n", dep));
+        }
+        out.push_str(&format!("\nNature:\n  {}\n", self.nature));
+        out.push_str("\nCommon Causes:\n");
+        for cause in self.causes {
+            out.push_str(&format!("  - {}\n", cause));
+        }
+        out.push_str("\nRemediation:\n");
+        for step in self.remediation {
+            out.push_str(&format!("  - {}\n", step));
+        }
+        out.push_str(&format!("\nVerification:\n  {}\n", self.verification));
+        if !self.related.is_empty() {
+            out.push_str(&format!("\nRelated: {}\n", self.related.join(", ")));
+        }
+        out
     }
 }
 
-pub const GQL_CFG_0001: GqlErrorCode = GqlErrorCode {
-    code: "GQL-CFG-0001",
-    title: "Admin API Token Required or Invalid",
-    default_hint: "Provide a valid Authorization: Bearer <SPECTRA_ADMIN_TOKEN> header, or configure SPECTRA_ADMIN_TOKEN on SpectraConsole to match SpectraGQL.",
-};
+pub fn handle_explain_cli(code: &str, as_json: bool) -> i32 {
+    match lookup(code) {
+        Some(def) => {
+            if as_json {
+                match serde_json::to_string_pretty(&def.explain_json()) {
+                    Ok(s) => println!("{}", s),
+                    Err(e) => {
+                        eprintln!("Failed to serialize diagnostic explanation: {}", e);
+                        return 1;
+                    }
+                }
+            } else {
+                print!("{}", def.format_explain());
+            }
+            0
+        }
+        None => {
+            let codes: Vec<&str> = ALL_DIAGNOSTICS.iter().map(|d| d.code).collect();
+            eprintln!(
+                "Unknown {} diagnostic code '{}'. Available codes: {}",
+                CATALOG_SERVICE,
+                code,
+                codes.join(", ")
+            );
+            1
+        }
+    }
+}
 
-pub const GQL_CFG_0002: GqlErrorCode = GqlErrorCode {
-    code: "GQL-CFG-0002",
-    title: "Admin API Fail-Closed on Non-Loopback Interface",
-    default_hint: "Set SPECTRA_ADMIN_TOKEN in SpectraGQL's environment when binding the admin API to a non-loopback address (0.0.0.0 or private network).",
-};
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
 
-pub const GQL_CFG_0003: GqlErrorCode = GqlErrorCode {
-    code: "GQL-CFG-0003",
-    title: "Deploy Token Not Configured or Invalid",
-    default_hint: "Configure SPECTRA_DEPLOY_TOKEN (or [interceptors.deploy_guard].token) to authorize remote Fluxcell deployments.",
-};
+    #[test]
+    fn catalog_json_is_valid_v1() {
+        let v: Value = serde_json::from_str(CATALOG_JSON).expect("valid CATALOG_JSON");
+        assert_eq!(v["schema"], "spectra.diagnostic-catalog/v1");
+        assert_eq!(v["service"], "spectragql");
+        assert_eq!(v["prefix"], "GQL");
+        let entries = v["entries"].as_array().expect("entries array");
+        assert_eq!(entries.len(), ALL_DIAGNOSTICS.len());
+        assert_eq!(
+            GQL_CFG_0001.docs_url(),
+            "https://fullspectra.io/x/err/GQL-CFG-0001"
+        );
+    }
 
-pub const GQL_CFG_0004: GqlErrorCode = GqlErrorCode {
-    code: "GQL-CFG-0004",
-    title: "Gateway Config File Unreadable",
-    default_hint: "Verify that the spectra.toml path exists and is readable by the SpectraGQL process.",
-};
+    #[test]
+    fn lookup_is_case_insensitive() {
+        assert!(lookup("gql-cfg-0001").is_some());
+        assert!(lookup("  GQL-CFG-0008  ").is_some());
+        assert!(lookup("GQL-CFG-9999").is_none());
+    }
 
-pub const GQL_CFG_0005: GqlErrorCode = GqlErrorCode {
-    code: "GQL-CFG-0005",
-    title: "Invalid Gateway TOML Configuration",
-    default_hint: "Validate spectra.toml syntax, upstream addresses, and route definitions.",
-};
+    #[test]
+    fn envelope_conforms_to_v1_schema() {
+        let env = GQL_CFG_0001
+            .envelope("Missing bearer token")
+            .with_trace_id("0194b8c2-7f1a-7e30-8a11-9c4d2e5f6a7b")
+            .with_hlc("1734884400000:0001")
+            .with_context(json!({ "path": "/admin/api/v1/status" }))
+            .to_json();
+        assert_eq!(env["schema"], "spectra.diagnostic/v1");
+        assert_eq!(env["diagnostic"]["code"], "GQL-CFG-0001");
+        assert_eq!(env["diagnostic"]["service"], "spectragql");
+        assert_eq!(env["diagnostic"]["domain"], "cfg");
+        assert_eq!(env["diagnostic"]["kind"], "error");
+        assert_eq!(
+            env["diagnostic"]["trace_id"],
+            "0194b8c2-7f1a-7e30-8a11-9c4d2e5f6a7b"
+        );
+        assert_eq!(
+            env["diagnostic"]["docs_url"],
+            "https://fullspectra.io/x/err/GQL-CFG-0001"
+        );
+    }
 
-pub const GQL_CFG_0006: GqlErrorCode = GqlErrorCode {
-    code: "GQL-CFG-0006",
-    title: "Upstream Address or DNS Resolution Error",
-    default_hint: "Verify upstream hostnames and ports in spectra.toml (or trigger POST /admin/api/v1/dns/rescan after upstream deploys).",
-};
-
-pub const GQL_CFG_0007: GqlErrorCode = GqlErrorCode {
-    code: "GQL-CFG-0007",
-    title: "Event Sink Configuration Error",
-    default_hint: "Verify the configured event sink backend URL, credentials, and stream/topic settings.",
-};
-
-pub const GQL_CFG_0008: GqlErrorCode = GqlErrorCode {
-    code: "GQL-CFG-0008",
-    title: "Invalid SPECTRA_ADMIN_URL Configuration",
-    default_hint: "Set SPECTRA_ADMIN_URL to the base origin and port only (e.g. http://spectragql.railway.internal:8000) without a trailing /admin prefix.",
-};
+    #[test]
+    fn generated_catalog_json_and_docs_are_in_sync() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let disk_json = std::fs::read_to_string(root.join("diagnostics/catalog.json"))
+            .expect("diagnostics/catalog.json must exist");
+        assert_eq!(
+            disk_json, CATALOG_JSON,
+            "diagnostics/catalog.json is out of sync with diagnostics/catalog.toml"
+        );
+        let disk_md = std::fs::read_to_string(root.join("docs/error-codes.md"))
+            .expect("docs/error-codes.md must exist");
+        assert_eq!(
+            disk_md, CATALOG_MARKDOWN,
+            "docs/error-codes.md is out of sync with diagnostics/catalog.toml"
+        );
+    }
+}

@@ -1,0 +1,185 @@
+schema = "spectra.diagnostic-catalog/v1"
+service = "spectragql"
+service_label = "SpectraGQL"
+prefix = "GQL"
+site_id = "spectragql.dev"
+canonical_base_url = "https://spectragql.dev"
+canonical_path = "/docs/errors"
+switchboard_base_url = "https://fullspectra.io/x/err"
+repo_doc_url = "https://github.com/brainendeavor/SpectraGQL/blob/main/docs/error-codes.md"
+
+[[entries]]
+code = "GQL-CFG-0001"
+domain = "cfg"
+kind = "error"
+severity = "error"
+retryable = false
+http_status = 401
+stage = "HTTP 401 (Admin API)"
+title = "Admin API Token Required or Invalid"
+nature = "SpectraGQL rejected a request to /admin/api/v1/* because SPECTRA_ADMIN_TOKEN is active and the caller's Bearer token was missing or did not match."
+default_hint = "Provide a valid Authorization: Bearer <SPECTRA_ADMIN_TOKEN> header, or configure SPECTRA_ADMIN_TOKEN on SpectraConsole to match SpectraGQL."
+causes = [
+  "SpectraConsole does not have SPECTRA_ADMIN_TOKEN configured (SC-CFG-0001).",
+  "SPECTRA_ADMIN_TOKEN differs between SpectraGQL and SpectraConsole (SC-CFG-0002).",
+  "Direct HTTP call omitted Authorization: Bearer <SPECTRA_ADMIN_TOKEN>."
+]
+remediation = [
+  "Configure the exact same SPECTRA_ADMIN_TOKEN value on both SpectraGQL and SpectraConsole.",
+  "For curl/scripts, pass -H \"Authorization: Bearer $SPECTRA_ADMIN_TOKEN\"."
+]
+verification = "GET /admin/api/v1/auth/verify with the token returns HTTP 200 { \"authenticated\": true }."
+related = ["SC-CFG-0001", "SC-CFG-0002", "GQL-CFG-0002"]
+order = 10
+
+[[entries]]
+code = "GQL-CFG-0002"
+domain = "cfg"
+kind = "error"
+severity = "error"
+retryable = false
+http_status = 401
+stage = "HTTP 401 (Admin API)"
+title = "Admin API Fail-Closed on Non-Loopback Interface"
+nature = "SpectraGQL rejected an unauthenticated admin request arriving over a non-loopback interface because SPECTRA_ADMIN_TOKEN is unset."
+default_hint = "Set SPECTRA_ADMIN_TOKEN in SpectraGQL's environment when binding the admin API to a non-loopback address (0.0.0.0 or private network)."
+causes = [
+  "Running SpectraGQL in Docker, Kubernetes, or Railway bound to 0.0.0.0:8000 without setting SPECTRA_ADMIN_TOKEN."
+]
+remediation = [
+  "Set a strong random SPECTRA_ADMIN_TOKEN in SpectraGQL's environment.",
+  "Set the identical SPECTRA_ADMIN_TOKEN in SpectraConsole's environment."
+]
+verification = "Verify /admin/api/v1/status reports auth_required: true and SpectraConsole loads Live Traffic."
+related = ["GQL-CFG-0001", "SC-CFG-0001"]
+order = 20
+
+[[entries]]
+code = "GQL-CFG-0003"
+domain = "cfg"
+kind = "error"
+severity = "error"
+retryable = false
+http_status = 401
+stage = "HTTP 401 (Deploy Guard)"
+title = "Deploy Token Not Configured or Invalid"
+nature = "A remote Fluxcell deployment operation (deployFluxcell, activateFluxcell, removeFluxcell) was rejected with DEPLOY_UNAUTHORIZED."
+default_hint = "Configure SPECTRA_DEPLOY_TOKEN (or [interceptors.deploy_guard].token) to authorize remote Fluxcell deployments."
+causes = [
+  "No deploy token is configured in SPECTRA_DEPLOY_TOKEN, [interceptors.deploy_guard].token, or [admin].deploy_token (fail-closed default).",
+  "Caller presented an expired or mismatched deploy token."
+]
+remediation = [
+  "Set SPECTRA_DEPLOY_TOKEN (highest precedence) in SpectraGQL's environment.",
+  "Pass the matching token from your CI/CD deployment pipeline."
+]
+verification = "Re-run the staged deployment operation and verify it enters Staged state."
+related = []
+order = 30
+
+[[entries]]
+code = "GQL-CFG-0004"
+domain = "cfg"
+kind = "error"
+severity = "critical"
+retryable = false
+stage = "Startup / Reload"
+title = "Gateway Config File Unreadable"
+nature = "SpectraGQL could not read spectra.toml from disk."
+default_hint = "Verify that the spectra.toml path exists and is readable by the SpectraGQL process."
+causes = [
+  "Missing volume mount, wrong SPECTRA_CONFIG path, or insufficient file permissions."
+]
+remediation = [
+  "Mount spectra.toml at the configured path with readable permissions (0644)."
+]
+verification = "Restart SpectraGQL and inspect /admin/api/v1/config."
+related = ["GQL-CFG-0005"]
+order = 40
+
+[[entries]]
+code = "GQL-CFG-0005"
+domain = "cfg"
+kind = "error"
+severity = "critical"
+retryable = false
+http_status = 400
+stage = "Startup / Reload"
+title = "Invalid Gateway TOML Configuration"
+nature = "spectra.toml failed TOML syntax parsing or route/upstream schema validation."
+default_hint = "Validate spectra.toml syntax, upstream addresses, and route definitions."
+causes = [
+  "Malformed TOML, duplicate route names, or invalid mode/interceptor identifiers."
+]
+remediation = [
+  "Validate via POST /admin/api/v1/config/validate before hot-reloading."
+]
+verification = "POST /admin/api/v1/config/reload returns HTTP 200 with incremented config version."
+related = ["GQL-CFG-0004"]
+order = 50
+
+[[entries]]
+code = "GQL-CFG-0006"
+domain = "cfg"
+kind = "error"
+severity = "error"
+retryable = true
+http_status = 502
+stage = "Startup / Routing"
+title = "Upstream Address or DNS Resolution Error"
+nature = "An upstream host:port configured in spectra.toml could not be parsed or resolved via DNS."
+default_hint = "Verify upstream hostnames and ports in spectra.toml (or trigger POST /admin/api/v1/dns/rescan after upstream deploys)."
+causes = [
+  "Typo in internal DNS name (e.g. *.railway.internal) or missing port.",
+  "Upstream service restarted with a new internal IP before DNS cache refreshed."
+]
+remediation = [
+  "Fix the upstream address in spectra.toml.",
+  "Trigger POST /admin/api/v1/dns/rescan (or click Rescan DNS in SpectraConsole's Routes & Upstreams view)."
+]
+verification = "Confirm the upstream shows healthy in Routes & Upstreams -> Upstreams & DNS."
+related = []
+order = 60
+
+[[entries]]
+code = "GQL-CFG-0007"
+domain = "cfg"
+kind = "error"
+severity = "error"
+retryable = true
+http_status = 503
+stage = "Startup / Mode B Dispatch"
+title = "Event Sink Configuration Error"
+nature = "SpectraGQL could not initialize or publish to the configured Mode B event sink (NATS, Kafka, Redis, Iggy, or SierraDB)."
+default_hint = "Verify the configured event sink backend URL, credentials, and stream/topic settings."
+causes = [
+  "Wrong broker URL/port, missing auth credentials, or unreachable broker host."
+]
+remediation = [
+  "Verify event sink URL/credentials in environment variables and confirm broker connectivity."
+]
+verification = "Inspect Routes & Upstreams -> Event Sink and confirm healthy status."
+related = []
+order = 70
+
+[[entries]]
+code = "GQL-CFG-0008"
+domain = "cfg"
+kind = "error"
+severity = "error"
+retryable = false
+http_status = 400
+stage = "Integration / Hooks"
+title = "Invalid SPECTRA_ADMIN_URL Configuration"
+nature = "A downstream service or deployment hook configured SPECTRA_ADMIN_URL with a /admin suffix or omitted scheme/port."
+default_hint = "Set SPECTRA_ADMIN_URL to the base origin and port only (e.g. http://spectragql.railway.internal:8000) without a trailing /admin prefix."
+causes = [
+  "Setting SPECTRA_ADMIN_URL=http://spectragql.railway.internal:8000/admin (causes /admin/admin/api/...).",
+  "Omitting http:// or :8000 (e.g. bare Railway private domain)."
+]
+remediation = [
+  "Set SPECTRA_ADMIN_URL to the base origin and port only: http://${{SpectraGQL.RAILWAY_PRIVATE_DOMAIN}}:8000."
+]
+verification = "Confirm telemetry reports and DNS rescan hooks return HTTP 200."
+related = []
+order = 80
