@@ -167,3 +167,9 @@ All deployment operations (`deployFluxcell`, `activateFluxcell`, `removeFluxcell
   3. **Dynamic Deployer APIs:** Uploading and activating compiled application fluxcell `.wasm` binaries via `POST /_flux/deployer/upload`.
 
 
+
+---
+
+## 8. Release & Lockfile Hygiene Invariant
+
+* **Synchronized `Cargo.lock` on Every Version Bump:** Whenever bumping `version` in the root `Cargo.toml`, always run `cargo metadata --format-version 1 > /dev/null` (or `cargo update --workspace`) before committing and stage **both** `Cargo.toml` and `Cargo.lock` in the `chore(release)` commit so `--locked` Docker/CI builds never drift.
