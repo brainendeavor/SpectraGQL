@@ -6,7 +6,7 @@
   "site_id": "spectragql.dev",
   "canonical_base_url": "https://spectragql.dev",
   "canonical_path": "/docs/errors",
-  "switchboard_base_url": "https://fullspectra.io/x/err",
+  "switchboard_base_url": "https://fullspectra.io/~/err",
   "repo_doc_url": "https://github.com/brainendeavor/SpectraGQL/blob/main/docs/error-codes.md",
   "entries": [
     {
@@ -38,7 +38,7 @@
       ],
       "deprecated_by": null,
       "order": 10,
-      "docs_url": "https://fullspectra.io/x/err/GQL-CFG-0001"
+      "docs_url": "https://fullspectra.io/~/err/GQL-CFG-0001"
     },
     {
       "code": "GQL-CFG-0002",
@@ -66,7 +66,7 @@
       ],
       "deprecated_by": null,
       "order": 20,
-      "docs_url": "https://fullspectra.io/x/err/GQL-CFG-0002"
+      "docs_url": "https://fullspectra.io/~/err/GQL-CFG-0002"
     },
     {
       "code": "GQL-CFG-0003",
@@ -92,7 +92,7 @@
       "related": [],
       "deprecated_by": null,
       "order": 30,
-      "docs_url": "https://fullspectra.io/x/err/GQL-CFG-0003"
+      "docs_url": "https://fullspectra.io/~/err/GQL-CFG-0003"
     },
     {
       "code": "GQL-CFG-0004",
@@ -118,7 +118,7 @@
       ],
       "deprecated_by": null,
       "order": 40,
-      "docs_url": "https://fullspectra.io/x/err/GQL-CFG-0004"
+      "docs_url": "https://fullspectra.io/~/err/GQL-CFG-0004"
     },
     {
       "code": "GQL-CFG-0005",
@@ -144,7 +144,7 @@
       ],
       "deprecated_by": null,
       "order": 50,
-      "docs_url": "https://fullspectra.io/x/err/GQL-CFG-0005"
+      "docs_url": "https://fullspectra.io/~/err/GQL-CFG-0005"
     },
     {
       "code": "GQL-CFG-0006",
@@ -170,7 +170,7 @@
       "related": [],
       "deprecated_by": null,
       "order": 60,
-      "docs_url": "https://fullspectra.io/x/err/GQL-CFG-0006"
+      "docs_url": "https://fullspectra.io/~/err/GQL-CFG-0006"
     },
     {
       "code": "GQL-CFG-0007",
@@ -194,7 +194,7 @@
       "related": [],
       "deprecated_by": null,
       "order": 70,
-      "docs_url": "https://fullspectra.io/x/err/GQL-CFG-0007"
+      "docs_url": "https://fullspectra.io/~/err/GQL-CFG-0007"
     },
     {
       "code": "GQL-CFG-0008",
@@ -219,7 +219,7 @@
       "related": [],
       "deprecated_by": null,
       "order": 80,
-      "docs_url": "https://fullspectra.io/x/err/GQL-CFG-0008"
+      "docs_url": "https://fullspectra.io/~/err/GQL-CFG-0008"
     },
     {
       "code": "GQL-AUTH-0001",
@@ -249,7 +249,7 @@
       ],
       "deprecated_by": null,
       "order": 110,
-      "docs_url": "https://fullspectra.io/x/err/GQL-AUTH-0001"
+      "docs_url": "https://fullspectra.io/~/err/GQL-AUTH-0001"
     },
     {
       "code": "GQL-AUTH-0002",
@@ -278,7 +278,7 @@
       ],
       "deprecated_by": null,
       "order": 120,
-      "docs_url": "https://fullspectra.io/x/err/GQL-AUTH-0002"
+      "docs_url": "https://fullspectra.io/~/err/GQL-AUTH-0002"
     },
     {
       "code": "GQL-AUTH-0003",
@@ -307,7 +307,7 @@
       ],
       "deprecated_by": null,
       "order": 130,
-      "docs_url": "https://fullspectra.io/x/err/GQL-AUTH-0003"
+      "docs_url": "https://fullspectra.io/~/err/GQL-AUTH-0003"
     },
     {
       "code": "GQL-REQ-0001",
@@ -336,7 +336,7 @@
       ],
       "deprecated_by": null,
       "order": 210,
-      "docs_url": "https://fullspectra.io/x/err/GQL-REQ-0001"
+      "docs_url": "https://fullspectra.io/~/err/GQL-REQ-0001"
     },
     {
       "code": "GQL-REQ-0002",
@@ -363,7 +363,7 @@
       ],
       "deprecated_by": null,
       "order": 220,
-      "docs_url": "https://fullspectra.io/x/err/GQL-REQ-0002"
+      "docs_url": "https://fullspectra.io/~/err/GQL-REQ-0002"
     },
     {
       "code": "GQL-REQ-0003",
@@ -390,7 +390,7 @@
       ],
       "deprecated_by": null,
       "order": 230,
-      "docs_url": "https://fullspectra.io/x/err/GQL-REQ-0003"
+      "docs_url": "https://fullspectra.io/~/err/GQL-REQ-0003"
     },
     {
       "code": "GQL-REQ-0004",
@@ -417,7 +417,7 @@
       ],
       "deprecated_by": null,
       "order": 240,
-      "docs_url": "https://fullspectra.io/x/err/GQL-REQ-0004"
+      "docs_url": "https://fullspectra.io/~/err/GQL-REQ-0004"
     },
     {
       "code": "GQL-REQ-0005",
@@ -445,7 +445,7 @@
       ],
       "deprecated_by": null,
       "order": 250,
-      "docs_url": "https://fullspectra.io/x/err/GQL-REQ-0005"
+      "docs_url": "https://fullspectra.io/~/err/GQL-REQ-0005"
     },
     {
       "code": "GQL-RUN-0001",
@@ -474,7 +474,7 @@
       ],
       "deprecated_by": null,
       "order": 310,
-      "docs_url": "https://fullspectra.io/x/err/GQL-RUN-0001"
+      "docs_url": "https://fullspectra.io/~/err/GQL-RUN-0001"
     },
     {
       "code": "GQL-RUN-0002",
@@ -502,7 +502,7 @@
       ],
       "deprecated_by": null,
       "order": 320,
-      "docs_url": "https://fullspectra.io/x/err/GQL-RUN-0002"
+      "docs_url": "https://fullspectra.io/~/err/GQL-RUN-0002"
     },
     {
       "code": "GQL-RUN-0003",
@@ -531,7 +531,7 @@
       ],
       "deprecated_by": null,
       "order": 330,
-      "docs_url": "https://fullspectra.io/x/err/GQL-RUN-0003"
+      "docs_url": "https://fullspectra.io/~/err/GQL-RUN-0003"
     },
     {
       "code": "GQL-DEP-0001",
@@ -559,7 +559,7 @@
       ],
       "deprecated_by": null,
       "order": 410,
-      "docs_url": "https://fullspectra.io/x/err/GQL-DEP-0001"
+      "docs_url": "https://fullspectra.io/~/err/GQL-DEP-0001"
     },
     {
       "code": "GQL-SEC-0001",
@@ -585,7 +585,7 @@
       ],
       "deprecated_by": null,
       "order": 510,
-      "docs_url": "https://fullspectra.io/x/err/GQL-SEC-0001"
+      "docs_url": "https://fullspectra.io/~/err/GQL-SEC-0001"
     },
     {
       "code": "GQL-SEC-0002",
@@ -613,7 +613,7 @@
       ],
       "deprecated_by": null,
       "order": 520,
-      "docs_url": "https://fullspectra.io/x/err/GQL-SEC-0002"
+      "docs_url": "https://fullspectra.io/~/err/GQL-SEC-0002"
     },
     {
       "code": "GQL-SEC-0003",
@@ -642,7 +642,7 @@
       ],
       "deprecated_by": null,
       "order": 530,
-      "docs_url": "https://fullspectra.io/x/err/GQL-SEC-0003"
+      "docs_url": "https://fullspectra.io/~/err/GQL-SEC-0003"
     },
     {
       "code": "GQL-SEC-0004",
@@ -670,7 +670,7 @@
       ],
       "deprecated_by": null,
       "order": 540,
-      "docs_url": "https://fullspectra.io/x/err/GQL-SEC-0004"
+      "docs_url": "https://fullspectra.io/~/err/GQL-SEC-0004"
     },
     {
       "code": "GQL-SEC-0005",
@@ -698,7 +698,7 @@
       ],
       "deprecated_by": null,
       "order": 550,
-      "docs_url": "https://fullspectra.io/x/err/GQL-SEC-0005"
+      "docs_url": "https://fullspectra.io/~/err/GQL-SEC-0005"
     },
     {
       "code": "GQL-SEC-0006",
@@ -725,7 +725,7 @@
       ],
       "deprecated_by": null,
       "order": 560,
-      "docs_url": "https://fullspectra.io/x/err/GQL-SEC-0006"
+      "docs_url": "https://fullspectra.io/~/err/GQL-SEC-0006"
     },
     {
       "code": "GQL-SEC-0007",
@@ -753,7 +753,7 @@
       ],
       "deprecated_by": null,
       "order": 570,
-      "docs_url": "https://fullspectra.io/x/err/GQL-SEC-0007"
+      "docs_url": "https://fullspectra.io/~/err/GQL-SEC-0007"
     },
     {
       "code": "GQL-SEC-0008",
@@ -782,7 +782,7 @@
       ],
       "deprecated_by": null,
       "order": 580,
-      "docs_url": "https://fullspectra.io/x/err/GQL-SEC-0008"
+      "docs_url": "https://fullspectra.io/~/err/GQL-SEC-0008"
     },
     {
       "code": "GQL-SEC-0009",
@@ -809,7 +809,7 @@
       ],
       "deprecated_by": null,
       "order": 590,
-      "docs_url": "https://fullspectra.io/x/err/GQL-SEC-0009"
+      "docs_url": "https://fullspectra.io/~/err/GQL-SEC-0009"
     },
     {
       "code": "GQL-SEC-0010",
@@ -836,7 +836,7 @@
       ],
       "deprecated_by": null,
       "order": 600,
-      "docs_url": "https://fullspectra.io/x/err/GQL-SEC-0010"
+      "docs_url": "https://fullspectra.io/~/err/GQL-SEC-0010"
     },
     {
       "code": "GQL-ALT-0001",
@@ -864,7 +864,7 @@
       ],
       "deprecated_by": null,
       "order": 610,
-      "docs_url": "https://fullspectra.io/x/err/GQL-ALT-0001"
+      "docs_url": "https://fullspectra.io/~/err/GQL-ALT-0001"
     },
     {
       "code": "GQL-ALT-0002",
@@ -892,7 +892,7 @@
       ],
       "deprecated_by": null,
       "order": 620,
-      "docs_url": "https://fullspectra.io/x/err/GQL-ALT-0002"
+      "docs_url": "https://fullspectra.io/~/err/GQL-ALT-0002"
     },
     {
       "code": "GQL-ALT-0003",
@@ -919,7 +919,7 @@
       ],
       "deprecated_by": null,
       "order": 630,
-      "docs_url": "https://fullspectra.io/x/err/GQL-ALT-0003"
+      "docs_url": "https://fullspectra.io/~/err/GQL-ALT-0003"
     },
     {
       "code": "GQL-ALT-0004",
@@ -947,7 +947,7 @@
       ],
       "deprecated_by": null,
       "order": 640,
-      "docs_url": "https://fullspectra.io/x/err/GQL-ALT-0004"
+      "docs_url": "https://fullspectra.io/~/err/GQL-ALT-0004"
     }
   ]
 }

@@ -1,7 +1,7 @@
 <!-- GENERATED FROM diagnostics/catalog.toml — DO NOT EDIT BY HAND -->
 # SpectraGQL Diagnostic & Error Code Reference
 
-Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL** (`GQL-*`). Every code has an immutable permalink under `https://fullspectra.io/x/err/<CODE>`.
+Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL** (`GQL-*`). Every code has an immutable permalink under `https://fullspectra.io/~/err/<CODE>`.
 
 ## Quick-Reference Index
 
@@ -49,7 +49,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-CFG-0001` — Admin API Token Required or Invalid
 
 - **Domain:** `cfg` | **Kind:** `error` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `HTTP 401` | **Stage:** HTTP 401 (Admin API)
-- **Permalink:** https://fullspectra.io/x/err/GQL-CFG-0001
+- **Permalink:** https://fullspectra.io/~/err/GQL-CFG-0001
 
 **Nature:** SpectraGQL rejected a request to /admin/api/v1/* because SPECTRA_ADMIN_TOKEN is active and the caller's Bearer token was missing or did not match.
 
@@ -64,7 +64,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** GET /admin/api/v1/auth/verify with the token returns HTTP 200 { "authenticated": true }.
 
-**Related:** [`SC-CFG-0001`](https://fullspectra.io/x/err/SC-CFG-0001), [`SC-CFG-0002`](https://fullspectra.io/x/err/SC-CFG-0002), [`GQL-CFG-0002`](https://fullspectra.io/x/err/GQL-CFG-0002)
+**Related:** [`SC-CFG-0001`](https://fullspectra.io/~/err/SC-CFG-0001), [`SC-CFG-0002`](https://fullspectra.io/~/err/SC-CFG-0002), [`GQL-CFG-0002`](https://fullspectra.io/~/err/GQL-CFG-0002)
 
 ---
 
@@ -73,7 +73,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-CFG-0002` — Admin API Fail-Closed on Non-Loopback Interface
 
 - **Domain:** `cfg` | **Kind:** `error` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `HTTP 401` | **Stage:** HTTP 401 (Admin API)
-- **Permalink:** https://fullspectra.io/x/err/GQL-CFG-0002
+- **Permalink:** https://fullspectra.io/~/err/GQL-CFG-0002
 
 **Nature:** SpectraGQL rejected an unauthenticated admin request arriving over a non-loopback interface because SPECTRA_ADMIN_TOKEN is unset.
 
@@ -86,7 +86,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Verify /admin/api/v1/status reports auth_required: true and SpectraConsole loads Live Traffic.
 
-**Related:** [`GQL-CFG-0001`](https://fullspectra.io/x/err/GQL-CFG-0001), [`SC-CFG-0001`](https://fullspectra.io/x/err/SC-CFG-0001)
+**Related:** [`GQL-CFG-0001`](https://fullspectra.io/~/err/GQL-CFG-0001), [`SC-CFG-0001`](https://fullspectra.io/~/err/SC-CFG-0001)
 
 ---
 
@@ -95,7 +95,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-CFG-0003` — Deploy Token Not Configured or Invalid
 
 - **Domain:** `cfg` | **Kind:** `error` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `HTTP 401` | **Stage:** HTTP 401 (Deploy Guard)
-- **Permalink:** https://fullspectra.io/x/err/GQL-CFG-0003
+- **Permalink:** https://fullspectra.io/~/err/GQL-CFG-0003
 
 **Nature:** A remote Fluxcell deployment operation (deployFluxcell, activateFluxcell, removeFluxcell) was rejected with DEPLOY_UNAUTHORIZED.
 
@@ -116,7 +116,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-CFG-0004` — Gateway Config File Unreadable
 
 - **Domain:** `cfg` | **Kind:** `error` | **Severity:** `critical` | **Retryable:** `false` | **HTTP Status:** `N/A` | **Stage:** Startup / Reload
-- **Permalink:** https://fullspectra.io/x/err/GQL-CFG-0004
+- **Permalink:** https://fullspectra.io/~/err/GQL-CFG-0004
 
 **Nature:** SpectraGQL could not read spectra.toml from disk.
 
@@ -128,7 +128,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Restart SpectraGQL and inspect /admin/api/v1/config.
 
-**Related:** [`GQL-CFG-0005`](https://fullspectra.io/x/err/GQL-CFG-0005)
+**Related:** [`GQL-CFG-0005`](https://fullspectra.io/~/err/GQL-CFG-0005)
 
 ---
 
@@ -137,7 +137,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-CFG-0005` — Invalid Gateway TOML Configuration
 
 - **Domain:** `cfg` | **Kind:** `error` | **Severity:** `critical` | **Retryable:** `false` | **HTTP Status:** `HTTP 400` | **Stage:** Startup / Reload
-- **Permalink:** https://fullspectra.io/x/err/GQL-CFG-0005
+- **Permalink:** https://fullspectra.io/~/err/GQL-CFG-0005
 
 **Nature:** spectra.toml failed TOML syntax parsing or route/upstream schema validation.
 
@@ -149,7 +149,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** POST /admin/api/v1/config/reload returns HTTP 200 with incremented config version.
 
-**Related:** [`GQL-CFG-0004`](https://fullspectra.io/x/err/GQL-CFG-0004)
+**Related:** [`GQL-CFG-0004`](https://fullspectra.io/~/err/GQL-CFG-0004)
 
 ---
 
@@ -158,7 +158,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-CFG-0006` — Upstream Address or DNS Resolution Error
 
 - **Domain:** `cfg` | **Kind:** `error` | **Severity:** `error` | **Retryable:** `true` | **HTTP Status:** `HTTP 502` | **Stage:** Startup / Routing
-- **Permalink:** https://fullspectra.io/x/err/GQL-CFG-0006
+- **Permalink:** https://fullspectra.io/~/err/GQL-CFG-0006
 
 **Nature:** An upstream host:port configured in spectra.toml could not be parsed or resolved via DNS.
 
@@ -179,7 +179,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-CFG-0007` — Event Sink Configuration Error
 
 - **Domain:** `cfg` | **Kind:** `error` | **Severity:** `error` | **Retryable:** `true` | **HTTP Status:** `HTTP 503` | **Stage:** Startup / Mode B Dispatch
-- **Permalink:** https://fullspectra.io/x/err/GQL-CFG-0007
+- **Permalink:** https://fullspectra.io/~/err/GQL-CFG-0007
 
 **Nature:** SpectraGQL could not initialize or publish to the configured Mode B event sink (NATS, Kafka, Redis, Iggy, or SierraDB).
 
@@ -198,7 +198,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-CFG-0008` — Invalid SPECTRA_ADMIN_URL Configuration
 
 - **Domain:** `cfg` | **Kind:** `error` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `HTTP 400` | **Stage:** Integration / Hooks
-- **Permalink:** https://fullspectra.io/x/err/GQL-CFG-0008
+- **Permalink:** https://fullspectra.io/~/err/GQL-CFG-0008
 
 **Nature:** A downstream service or deployment hook configured SPECTRA_ADMIN_URL with a /admin suffix or omitted scheme/port.
 
@@ -218,7 +218,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-AUTH-0001` — Authentication Required or Invalid Token
 
 - **Domain:** `auth` | **Kind:** `error` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `HTTP 401` | **Stage:** HTTP 401 (Edge Auth)
-- **Permalink:** https://fullspectra.io/x/err/GQL-AUTH-0001
+- **Permalink:** https://fullspectra.io/~/err/GQL-AUTH-0001
 
 **Nature:** The request did not present a valid JWT or service token required by the route or upstream zero-trust policy.
 
@@ -233,7 +233,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Retry the request with a valid Bearer token and confirm HTTP 200.
 
-**Related:** [`GQL-AUTH-0002`](https://fullspectra.io/x/err/GQL-AUTH-0002), [`GQL-AUTH-0003`](https://fullspectra.io/x/err/GQL-AUTH-0003)
+**Related:** [`GQL-AUTH-0002`](https://fullspectra.io/~/err/GQL-AUTH-0002), [`GQL-AUTH-0003`](https://fullspectra.io/~/err/GQL-AUTH-0003)
 
 ---
 
@@ -242,7 +242,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-AUTH-0002` — Insufficient Role or Permission
 
 - **Domain:** `auth` | **Kind:** `error` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `HTTP 403` | **Stage:** HTTP 403 (Edge RBAC)
-- **Permalink:** https://fullspectra.io/x/err/GQL-AUTH-0002
+- **Permalink:** https://fullspectra.io/~/err/GQL-AUTH-0002
 
 **Nature:** The authenticated caller's roles or scopes do not authorize this operation or upstream.
 
@@ -256,7 +256,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Retry with an authorized principal and confirm the operation succeeds.
 
-**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/x/err/GQL-AUTH-0001), [`GQL-AUTH-0003`](https://fullspectra.io/x/err/GQL-AUTH-0003)
+**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/~/err/GQL-AUTH-0001), [`GQL-AUTH-0003`](https://fullspectra.io/~/err/GQL-AUTH-0003)
 
 ---
 
@@ -265,7 +265,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-AUTH-0003` — Upstream Zero-Trust Access or CIDR Denied
 
 - **Domain:** `auth` | **Kind:** `error` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `HTTP 403` | **Stage:** HTTP 403 (Zero-Trust Upstream)
-- **Permalink:** https://fullspectra.io/x/err/GQL-AUTH-0003
+- **Permalink:** https://fullspectra.io/~/err/GQL-AUTH-0003
 
 **Nature:** SpectraGQL blocked access to the target upstream because the client IP or access policy did not satisfy the upstream's zero-trust rules.
 
@@ -279,7 +279,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Retry from an allowed CIDR and confirm the upstream responds.
 
-**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/x/err/GQL-AUTH-0001), [`GQL-AUTH-0002`](https://fullspectra.io/x/err/GQL-AUTH-0002)
+**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/~/err/GQL-AUTH-0001), [`GQL-AUTH-0002`](https://fullspectra.io/~/err/GQL-AUTH-0002)
 
 ---
 
@@ -288,7 +288,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-REQ-0001` — Invalid GraphQL Syntax or UTF-8 Payload
 
 - **Domain:** `req` | **Kind:** `error` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `HTTP 400` | **Stage:** HTTP 400 (Request Parse)
-- **Permalink:** https://fullspectra.io/x/err/GQL-REQ-0001
+- **Permalink:** https://fullspectra.io/~/err/GQL-REQ-0001
 
 **Nature:** The incoming request body could not be decoded as valid UTF-8 or failed GraphQL document parsing.
 
@@ -302,7 +302,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Re-send the corrected query and confirm HTTP 200.
 
-**Related:** [`GQL-REQ-0002`](https://fullspectra.io/x/err/GQL-REQ-0002), [`GQL-REQ-0005`](https://fullspectra.io/x/err/GQL-REQ-0005)
+**Related:** [`GQL-REQ-0002`](https://fullspectra.io/~/err/GQL-REQ-0002), [`GQL-REQ-0005`](https://fullspectra.io/~/err/GQL-REQ-0005)
 
 ---
 
@@ -311,7 +311,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-REQ-0002` — Request Payload Exceeds Size Limit
 
 - **Domain:** `req` | **Kind:** `error` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `HTTP 413` | **Stage:** HTTP 413 (Edge Limit)
-- **Permalink:** https://fullspectra.io/x/err/GQL-REQ-0002
+- **Permalink:** https://fullspectra.io/~/err/GQL-REQ-0002
 
 **Nature:** The incoming HTTP request body exceeded SpectraGQL's maximum allowed payload size (10 MB).
 
@@ -324,7 +324,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Send a payload under 10 MB and confirm the gateway accepts it.
 
-**Related:** [`GQL-REQ-0001`](https://fullspectra.io/x/err/GQL-REQ-0001)
+**Related:** [`GQL-REQ-0001`](https://fullspectra.io/~/err/GQL-REQ-0001)
 
 ---
 
@@ -333,7 +333,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-REQ-0003` — Mutation Idempotency Conflict
 
 - **Domain:** `req` | **Kind:** `error` | **Severity:** `warning` | **Retryable:** `true` | **HTTP Status:** `HTTP 409` | **Stage:** HTTP 409 (Idempotency)
-- **Permalink:** https://fullspectra.io/x/err/GQL-REQ-0003
+- **Permalink:** https://fullspectra.io/~/err/GQL-REQ-0003
 
 **Nature:** A mutation with the same idempotency key is already in flight or collided with an active command.
 
@@ -346,7 +346,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Confirm the original command completed in SpectraConsole -> Causal Traces.
 
-**Related:** [`GQL-RUN-0001`](https://fullspectra.io/x/err/GQL-RUN-0001)
+**Related:** [`GQL-RUN-0001`](https://fullspectra.io/~/err/GQL-RUN-0001)
 
 ---
 
@@ -355,7 +355,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-REQ-0004` — Operation Route Disabled by Gateway Policy
 
 - **Domain:** `req` | **Kind:** `error` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `HTTP 403` | **Stage:** HTTP 403 (Route Policy)
-- **Permalink:** https://fullspectra.io/x/err/GQL-REQ-0004
+- **Permalink:** https://fullspectra.io/~/err/GQL-REQ-0004
 
 **Nature:** The matched GraphQL operation or route is explicitly disabled (enabled = false) in spectra.toml.
 
@@ -368,7 +368,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Verify the route shows enabled in SpectraConsole -> Routes & Upstreams.
 
-**Related:** [`GQL-DEP-0001`](https://fullspectra.io/x/err/GQL-DEP-0001)
+**Related:** [`GQL-DEP-0001`](https://fullspectra.io/~/err/GQL-DEP-0001)
 
 ---
 
@@ -377,7 +377,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-REQ-0005` — Invalid Content-Type or WebSocket Handshake Rejected
 
 - **Domain:** `req` | **Kind:** `error` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `HTTP 415` | **Stage:** HTTP 415/400 (Protocol Headers)
-- **Permalink:** https://fullspectra.io/x/err/GQL-REQ-0005
+- **Permalink:** https://fullspectra.io/~/err/GQL-REQ-0005
 
 **Nature:** The request did not supply an accepted Content-Type header or failed WebSocket subscription upgrade validation.
 
@@ -391,7 +391,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Retry with valid protocol headers and confirm HTTP 200 or 101 Switching Protocols.
 
-**Related:** [`GQL-REQ-0001`](https://fullspectra.io/x/err/GQL-REQ-0001)
+**Related:** [`GQL-REQ-0001`](https://fullspectra.io/~/err/GQL-REQ-0001)
 
 ---
 
@@ -400,7 +400,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-RUN-0001` — Mode B Event-Sink Dispatch Failed
 
 - **Domain:** `run` | **Kind:** `error` | **Severity:** `critical` | **Retryable:** `true` | **HTTP Status:** `HTTP 503` | **Stage:** HTTP 503 (Mode B Dispatch)
-- **Permalink:** https://fullspectra.io/x/err/GQL-RUN-0001
+- **Permalink:** https://fullspectra.io/~/err/GQL-RUN-0001
 
 **Nature:** SpectraGQL accepted the Mode B mutation at the edge but failed to publish the command envelope to the configured event sink (NATS, Kafka, Redis, Iggy, or SierraDB).
 
@@ -414,7 +414,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Confirm GET /admin/api/v1/eventsink reports status='online' and a test mutation returns ACCEPTED.
 
-**Related:** [`GQL-CFG-0007`](https://fullspectra.io/x/err/GQL-CFG-0007), [`GQL-REQ-0003`](https://fullspectra.io/x/err/GQL-REQ-0003)
+**Related:** [`GQL-CFG-0007`](https://fullspectra.io/~/err/GQL-CFG-0007), [`GQL-REQ-0003`](https://fullspectra.io/~/err/GQL-REQ-0003)
 
 ---
 
@@ -423,7 +423,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-RUN-0002` — Upstream Service Unreachable or No Route Available
 
 - **Domain:** `run` | **Kind:** `error` | **Severity:** `error` | **Retryable:** `true` | **HTTP Status:** `HTTP 502` | **Stage:** HTTP 502 (Upstream Proxy)
-- **Permalink:** https://fullspectra.io/x/err/GQL-RUN-0002
+- **Permalink:** https://fullspectra.io/~/err/GQL-RUN-0002
 
 **Nature:** SpectraGQL could not route or connect to the configured upstream service for this request.
 
@@ -437,7 +437,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Confirm the upstream resolves cleanly in /admin/api/v1/dns and proxies HTTP 200.
 
-**Related:** [`GQL-CFG-0006`](https://fullspectra.io/x/err/GQL-CFG-0006)
+**Related:** [`GQL-CFG-0006`](https://fullspectra.io/~/err/GQL-CFG-0006)
 
 ---
 
@@ -446,7 +446,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-RUN-0003` — WASM Edge Interceptor Failed, Timed Out, or Circuit Open
 
 - **Domain:** `run` | **Kind:** `error` | **Severity:** `error` | **Retryable:** `true` | **HTTP Status:** `HTTP 503` | **Stage:** HTTP 503/504 (WASM Interceptor)
-- **Permalink:** https://fullspectra.io/x/err/GQL-RUN-0003
+- **Permalink:** https://fullspectra.io/~/err/GQL-RUN-0003
 
 **Nature:** A configured WebAssembly edge interceptor plugin trapped, timed out, was missing, or had its circuit breaker tripped open.
 
@@ -461,7 +461,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Confirm the WASM interceptor executes cleanly and circuit state returns to closed.
 
-**Related:** [`GQL-SEC-0002`](https://fullspectra.io/x/err/GQL-SEC-0002)
+**Related:** [`GQL-SEC-0002`](https://fullspectra.io/~/err/GQL-SEC-0002)
 
 ---
 
@@ -470,7 +470,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-DEP-0001` — Remote Fluxcell Deployment Locked Down
 
 - **Domain:** `dep` | **Kind:** `error` | **Severity:** `warning` | **Retryable:** `false` | **HTTP Status:** `HTTP 403` | **Stage:** HTTP 403 (Deploy Killswitch)
-- **Permalink:** https://fullspectra.io/x/err/GQL-DEP-0001
+- **Permalink:** https://fullspectra.io/~/err/GQL-DEP-0001
 
 **Nature:** A deployment mutation (deployFluxcell, activateFluxcell, removeFluxcell) was blocked because the gateway's emergency deployment lockdown killswitch is active.
 
@@ -483,7 +483,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Confirm GET /admin/api/v1/security reports deployment killswitches enabled.
 
-**Related:** [`GQL-CFG-0003`](https://fullspectra.io/x/err/GQL-CFG-0003), [`GQL-REQ-0004`](https://fullspectra.io/x/err/GQL-REQ-0004)
+**Related:** [`GQL-CFG-0003`](https://fullspectra.io/~/err/GQL-CFG-0003), [`GQL-REQ-0004`](https://fullspectra.io/~/err/GQL-REQ-0004)
 
 ---
 
@@ -492,7 +492,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-SEC-0001` — Sensitive Response Data Leak Prevented
 
 - **Domain:** `sec` | **Kind:** `error` | **Severity:** `critical` | **Retryable:** `false` | **HTTP Status:** `HTTP 500` | **Stage:** HTTP 500 (Response Guard)
-- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0001
+- **Permalink:** https://fullspectra.io/~/err/GQL-SEC-0001
 
 **Nature:** SpectraGQL's response interceptor blocked an upstream payload because it matched a sensitive data leak prevention rule.
 
@@ -504,7 +504,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Re-run the query after fixing the upstream resolver and confirm it passes without triggering DATA_LEAK_PREVENTED.
 
-**Related:** [`GQL-SEC-0002`](https://fullspectra.io/x/err/GQL-SEC-0002)
+**Related:** [`GQL-SEC-0002`](https://fullspectra.io/~/err/GQL-SEC-0002)
 
 ---
 
@@ -513,7 +513,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-SEC-0002` — Edge Policy Interceptor Rejected Request
 
 - **Domain:** `sec` | **Kind:** `error` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `HTTP 403` | **Stage:** HTTP 403 (CEL/ABAC Policy)
-- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0002
+- **Permalink:** https://fullspectra.io/~/err/GQL-SEC-0002
 
 **Nature:** A configured CEL/ABAC edge policy rule evaluated to false or failed evaluation and rejected the request.
 
@@ -526,7 +526,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Confirm compliant requests pass the CEL interceptor with HTTP 200.
 
-**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/x/err/GQL-AUTH-0001), [`GQL-AUTH-0002`](https://fullspectra.io/x/err/GQL-AUTH-0002)
+**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/~/err/GQL-AUTH-0001), [`GQL-AUTH-0002`](https://fullspectra.io/~/err/GQL-AUTH-0002)
 
 ---
 
@@ -535,7 +535,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-SEC-0003` — Spoofed Client Identity Header Stripped
 
 - **Domain:** `sec` | **Kind:** `alert` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `N/A` | **Stage:** Edge Security Detection (V1)
-- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0003
+- **Permalink:** https://fullspectra.io/~/err/GQL-SEC-0003
 
 **Nature:** An incoming client request arrived already containing x-user-id, x-tenant-id, or x-user-roles headers. SpectraGQL stripped them prior to authentication.
 
@@ -549,7 +549,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Confirm spoofed_identity_headers stops incrementing and no upstream accepts unattested direct traffic.
 
-**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/x/err/GQL-AUTH-0001), [`GQL-SEC-0002`](https://fullspectra.io/x/err/GQL-SEC-0002)
+**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/~/err/GQL-AUTH-0001), [`GQL-SEC-0002`](https://fullspectra.io/~/err/GQL-SEC-0002)
 
 ---
 
@@ -558,7 +558,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-SEC-0004` — JWT Issuer, Audience, or App ID Mismatch
 
 - **Domain:** `sec` | **Kind:** `alert` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `HTTP 401` | **Stage:** Edge Security Detection (V2)
-- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0004
+- **Permalink:** https://fullspectra.io/~/err/GQL-SEC-0004
 
 **Nature:** A cryptographically valid JWT failed native issuer (iss), audience (aud), or app_id enforcement in RbacRequestInterceptor.
 
@@ -571,7 +571,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Authenticate with a token issued for the target app and confirm HTTP 200 without GQL-SEC-0004 alerts.
 
-**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/x/err/GQL-AUTH-0001), [`GQL-SEC-0007`](https://fullspectra.io/x/err/GQL-SEC-0007)
+**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/~/err/GQL-AUTH-0001), [`GQL-SEC-0007`](https://fullspectra.io/~/err/GQL-SEC-0007)
 
 ---
 
@@ -580,7 +580,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-SEC-0005` — Concurrent Multi-IP JWT Session Reuse Detected
 
 - **Domain:** `sec` | **Kind:** `alert` | **Severity:** `warning` | **Retryable:** `false` | **HTTP Status:** `N/A` | **Stage:** Edge Security Detection (V4)
-- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0005
+- **Permalink:** https://fullspectra.io/~/err/GQL-SEC-0005
 
 **Nature:** The same JWT session identifier (sid) was observed across multiple distinct client IP addresses within the L1 tracker window.
 
@@ -594,7 +594,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Confirm unauthorized IPs cease accessing the gateway after token expiry or session revocation.
 
-**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/x/err/GQL-AUTH-0001)
+**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/~/err/GQL-AUTH-0001)
 
 ---
 
@@ -603,7 +603,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-SEC-0006` — Unauthenticated REST Write Passed Edge Pipeline
 
 - **Domain:** `sec` | **Kind:** `alert` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `N/A` | **Stage:** Edge Security Detection (V6)
-- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0006
+- **Permalink:** https://fullspectra.io/~/err/GQL-SEC-0006
 
 **Nature:** A non-/authn REST write request (POST, PUT, PATCH, or DELETE) passed through SpectraGQL without verified authentication claims under permissive queries_default.
 
@@ -615,7 +615,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Send an unauthenticated POST to the protected REST path and confirm HTTP 401.
 
-**Related:** [`GQL-AUTH-0002`](https://fullspectra.io/x/err/GQL-AUTH-0002), [`GQL-AUTH-0003`](https://fullspectra.io/x/err/GQL-AUTH-0003)
+**Related:** [`GQL-AUTH-0002`](https://fullspectra.io/~/err/GQL-AUTH-0002), [`GQL-AUTH-0003`](https://fullspectra.io/~/err/GQL-AUTH-0003)
 
 ---
 
@@ -624,7 +624,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-SEC-0007` — Unknown JWKS Key ID (kid) Verification Failure
 
 - **Domain:** `sec` | **Kind:** `alert` | **Severity:** `warning` | **Retryable:** `true` | **HTTP Status:** `HTTP 401` | **Stage:** Edge Security Detection (V7)
-- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0007
+- **Permalink:** https://fullspectra.io/~/err/GQL-SEC-0007
 
 **Nature:** A Bearer JWT referenced a key ID (kid) not present in SpectraGQL's cached JWKS set, triggering a rate-limited on-demand refresh.
 
@@ -637,7 +637,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Confirm active_kids in GET /admin/api/v1/security/detections matches the IdP's current JWKS.
 
-**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/x/err/GQL-AUTH-0001), [`GQL-SEC-0004`](https://fullspectra.io/x/err/GQL-SEC-0004)
+**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/~/err/GQL-AUTH-0001), [`GQL-SEC-0004`](https://fullspectra.io/~/err/GQL-SEC-0004)
 
 ---
 
@@ -646,7 +646,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-SEC-0008` — Unauthorized Admin API or CIDR Denial Detected
 
 - **Domain:** `sec` | **Kind:** `alert` | **Severity:** `error` | **Retryable:** `false` | **HTTP Status:** `HTTP 401` | **Stage:** Control-Plane Security Detection (V10)
-- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0008
+- **Permalink:** https://fullspectra.io/~/err/GQL-SEC-0008
 
 **Nature:** SpectraGQL rejected an administrative API request due to an invalid/missing SPECTRA_ADMIN_TOKEN (401) or disallowed client IP CIDR (403).
 
@@ -660,7 +660,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Confirm admin_auth_failures and admin_cidr_denials stop incrementing.
 
-**Related:** [`GQL-CFG-0001`](https://fullspectra.io/x/err/GQL-CFG-0001), [`GQL-CFG-0002`](https://fullspectra.io/x/err/GQL-CFG-0002)
+**Related:** [`GQL-CFG-0001`](https://fullspectra.io/~/err/GQL-CFG-0001), [`GQL-CFG-0002`](https://fullspectra.io/~/err/GQL-CFG-0002)
 
 ---
 
@@ -669,7 +669,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-SEC-0009` — Unauthenticated WebSocket Subscription Attempt
 
 - **Domain:** `sec` | **Kind:** `alert` | **Severity:** `warning` | **Retryable:** `false` | **HTTP Status:** `HTTP 401` | **Stage:** Subscription Security Detection (V11)
-- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0009
+- **Permalink:** https://fullspectra.io/~/err/GQL-SEC-0009
 
 **Nature:** A client initiated a GraphQL WebSocket subscription upgrade without an Authorization: Bearer header.
 
@@ -682,7 +682,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Confirm unauthenticated WebSocket upgrades return HTTP 401 when require_auth = true.
 
-**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/x/err/GQL-AUTH-0001)
+**Related:** [`GQL-AUTH-0001`](https://fullspectra.io/~/err/GQL-AUTH-0001)
 
 ---
 
@@ -691,7 +691,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-SEC-0010` — Unauthenticated Mode B Async Mutation Dispatched
 
 - **Domain:** `sec` | **Kind:** `alert` | **Severity:** `warning` | **Retryable:** `false` | **HTTP Status:** `N/A` | **Stage:** Mode B Security Detection (V11)
-- **Permalink:** https://fullspectra.io/x/err/GQL-SEC-0010
+- **Permalink:** https://fullspectra.io/~/err/GQL-SEC-0010
 
 **Nature:** An asynchronous Mode B mutation was dispatched to the event broker without verified edge AuthClaims.
 
@@ -703,7 +703,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Confirm Mode B CloudEvents include ce-spectrauserid and mode_b_unauthenticated_mutations remains 0.
 
-**Related:** [`GQL-AUTH-0002`](https://fullspectra.io/x/err/GQL-AUTH-0002), [`GQL-SEC-0006`](https://fullspectra.io/x/err/GQL-SEC-0006)
+**Related:** [`GQL-AUTH-0002`](https://fullspectra.io/~/err/GQL-AUTH-0002), [`GQL-SEC-0006`](https://fullspectra.io/~/err/GQL-SEC-0006)
 
 ---
 
@@ -712,7 +712,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-ALT-0001` — Broker Consumer Group Stalled (High Pending Lag)
 
 - **Domain:** `alt` | **Kind:** `alert` | **Severity:** `critical` | **Retryable:** `true` | **HTTP Status:** `N/A` | **Stage:** Event Sink Alert (Consumer Lag)
-- **Permalink:** https://fullspectra.io/x/err/GQL-ALT-0001
+- **Permalink:** https://fullspectra.io/~/err/GQL-ALT-0001
 
 **Nature:** An event-sink consumer group has accumulated more than 1,000 pending unacknowledged messages.
 
@@ -725,7 +725,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Confirm consumer status transitions from 'stalled' to 'healthy' in /admin/api/v1/eventsink.
 
-**Related:** [`GQL-ALT-0002`](https://fullspectra.io/x/err/GQL-ALT-0002), [`GQL-ALT-0003`](https://fullspectra.io/x/err/GQL-ALT-0003)
+**Related:** [`GQL-ALT-0002`](https://fullspectra.io/~/err/GQL-ALT-0002), [`GQL-ALT-0003`](https://fullspectra.io/~/err/GQL-ALT-0003)
 
 ---
 
@@ -734,7 +734,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-ALT-0002` — Broker Consumer Redelivery Storm Detected
 
 - **Domain:** `alt` | **Kind:** `alert` | **Severity:** `warning` | **Retryable:** `true` | **HTTP Status:** `N/A` | **Stage:** Event Sink Alert (Redeliveries)
-- **Permalink:** https://fullspectra.io/x/err/GQL-ALT-0002
+- **Permalink:** https://fullspectra.io/~/err/GQL-ALT-0002
 
 **Nature:** A consumer group is experiencing repeated message redeliveries (num_redelivered > 0), indicating downstream processing failures or ACK timeouts.
 
@@ -747,7 +747,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Confirm num_redelivered stops increasing and consumer status returns to 'healthy'.
 
-**Related:** [`GQL-ALT-0001`](https://fullspectra.io/x/err/GQL-ALT-0001), [`FLUX-RUN-0005`](https://fullspectra.io/x/err/FLUX-RUN-0005)
+**Related:** [`GQL-ALT-0001`](https://fullspectra.io/~/err/GQL-ALT-0001), [`FLUX-RUN-0005`](https://fullspectra.io/~/err/FLUX-RUN-0005)
 
 ---
 
@@ -756,7 +756,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-ALT-0003` — Registered Worker Heartbeat Offline
 
 - **Domain:** `alt` | **Kind:** `alert` | **Severity:** `warning` | **Retryable:** `true` | **HTTP Status:** `N/A` | **Stage:** Worker Registry Alert (Heartbeat)
-- **Permalink:** https://fullspectra.io/x/err/GQL-ALT-0003
+- **Permalink:** https://fullspectra.io/~/err/GQL-ALT-0003
 
 **Nature:** A registered telemetry worker missed its 15-second heartbeat liveness window and was marked offline.
 
@@ -768,7 +768,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Confirm the worker returns to 'online' in GET /admin/api/v1/workers.
 
-**Related:** [`GQL-CFG-0008`](https://fullspectra.io/x/err/GQL-CFG-0008), [`GQL-ALT-0001`](https://fullspectra.io/x/err/GQL-ALT-0001)
+**Related:** [`GQL-CFG-0008`](https://fullspectra.io/~/err/GQL-CFG-0008), [`GQL-ALT-0001`](https://fullspectra.io/~/err/GQL-ALT-0001)
 
 ---
 
@@ -777,7 +777,7 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 ### `GQL-ALT-0004` — Configured Upstream DNS Unresolved
 
 - **Domain:** `alt` | **Kind:** `alert` | **Severity:** `warning` | **Retryable:** `true` | **HTTP Status:** `N/A` | **Stage:** DNS Refresh Alert
-- **Permalink:** https://fullspectra.io/x/err/GQL-ALT-0004
+- **Permalink:** https://fullspectra.io/~/err/GQL-ALT-0004
 
 **Nature:** One or more upstream hostnames configured in spectra.toml failed DNS resolution or returned zero IP addresses.
 
@@ -790,5 +790,5 @@ Canonical diagnostic catalog (`spectra.diagnostic-catalog/v1`) for **SpectraGQL*
 
 **Verification:** Confirm resolved=true for all upstreams in GET /admin/api/v1/dns.
 
-**Related:** [`GQL-CFG-0006`](https://fullspectra.io/x/err/GQL-CFG-0006), [`GQL-RUN-0002`](https://fullspectra.io/x/err/GQL-RUN-0002)
+**Related:** [`GQL-CFG-0006`](https://fullspectra.io/~/err/GQL-CFG-0006), [`GQL-RUN-0002`](https://fullspectra.io/~/err/GQL-RUN-0002)
 
